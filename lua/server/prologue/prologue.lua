@@ -34,6 +34,13 @@ local C = {
     -- Здоровье задаётся скриптом при появлении: менять можно без перезапуска (reload ale)
     HP_SOUL = 30,
     HP_BOSS = 90,
+    -- Модели тоже задаются скриптом (база может быть не обновлена): { модель, размер }
+    LOOK = {
+        [9100001] = { 17200, 1 },    -- Голос (Альянс): шар Света
+        [9100004] = { 17200, 1 },    -- Голос (Орда): шар Света
+        [9100002] = { 1825, 1 },     -- Бесформенная душа: призрачный огонёк
+        [9100003] = { 17607, 1.5 },  -- Расколотая душа: древний огонёк
+    },
     BOSS_SPELL_EVERY = 10000, -- мс между Стрелами Тьмы
     WISP_DISPLAY = 10045, -- персонаж в прологе — огонёк (как душа ночного эльфа после смерти)
 }
@@ -135,6 +142,8 @@ local function Spawn(player, run, entry, x, y, z, o)
     local c = player:SpawnCreature(entry, x, y, z, o, SUMMON_CORPSE_TIMED, 15000)
     if not c then return nil end
     table.insert(run.spawns, c:GetGUID())
+    local look = C.LOOK[entry]
+    if look then c:SetDisplayId(look[1]); c:SetScale(look[2]) end
     local hp = (entry == C.NPC_SOUL and C.HP_SOUL) or (entry == C.NPC_BOSS and C.HP_BOSS) or nil
     if hp then c:SetMaxHealth(hp); c:SetHealth(hp) end
     return c
