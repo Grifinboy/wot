@@ -212,14 +212,9 @@ function Scenes.ApplyNpc(c, e, phase, soul)
 end
 
 -- owner — игрок, рядом с которым ставится сцена; он же «душа» для кастов на душу.
--- NPC ставятся БЕЗ хозяина (PerformIngameSpawn): у созданных через owner:SpawnCreature в данных
--- записан хозяин-игрок, клиент считает их «призванными» и не рисует им облачка речи.
+-- (Пробовали ставить без хозяина через PerformIngameSpawn: такие NPC не удалялись и не выделялись.)
 function Scenes.SpawnNpc(owner, e, phase)
-    local c = PerformIngameSpawn(1, e.entry, owner:GetMapId(), owner:GetInstanceId(),
-        e.x, e.y, e.z, e.o, false, 0, phase or owner:GetPhaseMask())
-    if not c then
-        c = owner:SpawnCreature(e.entry, e.x, e.y, e.z, e.o, SUMMON_MANUAL) -- запасной путь
-    end
+    local c = owner:SpawnCreature(e.entry, e.x, e.y, e.z, e.o, SUMMON_MANUAL)
     if not c then
         print("[Chronicles] scenes: не удалось создать NPC " .. tostring(e.entry))
         return nil
