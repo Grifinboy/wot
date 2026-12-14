@@ -22,6 +22,11 @@ sudo mysql --default-character-set=utf8mb4 acore_world      < sql/world/02_prolo
 sudo mysql --default-character-set=utf8mb4 acore_world      < sql/world/03_restore_forge_of_souls.sql
 ```
 
+Запас шаблонов NPC для переименования в билдере:
+```bash
+sudo mysql --default-character-set=utf8mb4 acore_world < sql/world/04_npc_slots.sql
+```
+
 ## 3. Lua-скрипты
 
 Папка `lua/server` подключается к серверу ссылкой, поэтому после `git pull` достаточно `reload ale`:
@@ -40,3 +45,7 @@ SkipCinematics = 2
 
 Изменения в шаблонах существ и картах требуют перезапуска worldserver (`server shutdown 1`, затем `./worldserver`).
 Для правок только в Lua хватит команды `reload ale` в консоли worldserver.
+
+## Аддон-билдер (только для GM)
+
+Скопировать папку `addon/ChroniclesEditor` из репозитория в папку клиента `Interface/AddOns/` (на компьютере, где запускается игра). В игре: `/builder`.

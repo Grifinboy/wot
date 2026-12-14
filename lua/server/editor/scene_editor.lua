@@ -15,12 +15,20 @@
   .scene emote <n>                анимация выбранного NPC (468 = каст с поднятыми руками, 0 = нет)
   .scene model <displayId>        модель выбранного NPC
   .scene scale <n>                размер выбранного NPC
+  .scene name <Имя> [; подпись]   имя (и подпись) выбранного NPC — нужен sql/world/04_npc_slots.sql
+  .scene cast <spell> [soul|self] [каждые N сек]   каст выбранного NPC; .scene cast 0 — убрать
   .scene move                     перенести выбранное на твоё место
   .scene face                     развернуть выбранное лицом к тебе
   .scene del                      удалить выбранное
   .scene list                     что есть в сцене
   .scene save                     сохранить в файл
   .scene stop                     убрать расставленное (несохранённое пропадёт)
+
+  Для аддона-билдера (ChroniclesEditor):
+  .scene dump                     состояние сцены служебными строками [SCN]...
+  .scene pick <npc|obj> <номер>   выбрать элемент по номеру
+  .scene nudge <f|b|l|r|u|d|rot> <шаг>  сдвинуть выбранное относительно твоего взгляда
+                                  (метры; для rot — градусы, плюс = против часовой)
 ]]
 local Scenes -- Chronicles.Scenes; берётся при первой команде (порядок загрузки файлов не гарантирован)
 local EV_COMMAND = 42
@@ -49,8 +57,11 @@ end
 
 local function Describe(e, kind, i)
     local s = string.format("%s #%d entry %d", kind == "npc" and "NPC" or "объект", i, e.entry)
+    if e.name then s = s .. " «" .. e.name .. "»" end
     if e.tag then s = s .. " [" .. e.tag .. "]" end
     if kind == "npc" then
+        if e.cast then s = s .. " каст " .. e.cast .. " → " .. (e.castTarget == "self" and "себя" or "душу") ..
+            ((e.castEvery or 0) > 0 and (" каждые " .. e.castEvery .. " с") or "") end
         if e.display then s = s .. " модель " .. e.display end
         if e.scale and e.scale ~= 1 then s = s .. " размер " .. e.scale end
         if e.emote and e.emote ~= 0 then s = s .. " анимация " .. e.emote end
@@ -83,10 +94,11 @@ end
 local Cmd = {}
 
 function Cmd.help(p)
-    for line in ([[
+    for line in ([==[
 .scene new <id> | edit <id> | anchor | save | stop | list
 .scene npc <entry> [tag] | ring <entry> <n> <r> [анимация] | obj <entry>
-.scene sel | tag <имя> | emote <n> | emoteall <n> | model <id> | scale <n> | move | face | del]]):gmatch("[^\n]+") do
+.scene sel | tag <имя> | emote <n> | emoteall <n> | model <id> | scale <n> | move | face | del
+.scene name <Имя> [; подпись] | cast <spell> [soul|self] [каждые N с]]==]):gmatch("[^\n]+") do
         Msg(p, line)
     end
 end
@@ -193,6 +205,63 @@ function Cmd.emoteall(p, st, args)
     Msg(p, "Анимация " .. v .. " у всех NPC сцены (" .. #st.data.npcs .. ").")
 end
 
+local SLOT_FIRST, SLOT_LAST = 9101001, 9101999
+
+local function SqlStr(v) return "'" .. tostring(v):gsub("\\", "\\\\"):gsub("'", "''") .. "'" end
+
+function Cmd.name(p, st, args)
+    local e, kind, i = Selected(p, st); if not e then return end
+    if kind ~= "npc" then Msg(p, "Имя можно дать только NPC.") return end
+    local full = table.concat(args, " ")
+    local name, sub = full:match("^(.-)%s*;%s*(.*)$")
+    if not name then name, sub = full, "" end
+    if name == "" then Msg(p, "Пример: .scene name Старейшина Тахо ; Призывающий души") return end
+
+    -- Свободный шаблон из запаса (клиент кэширует имена, поэтому каждое переименование — новый шаблон)
+    local q = WorldDBQuery("SELECT IFNULL(MIN(t.entry), 0) FROM creature_template t " ..
+        "LEFT JOIN chronicle_npc_slot s ON s.entry = t.entry " ..
+        "WHERE t.entry BETWEEN " .. SLOT_FIRST .. " AND " .. SLOT_LAST .. " AND s.entry IS NULL")
+    local slot = q and q:GetUInt32(0) or 0
+    if slot == 0 then
+        Msg(p, "Нет свободных шаблонов: примените sql/world/04_npc_slots.sql и перезапустите worldserver.")
+        return
+    end
+    if not e.display then
+        local c = Unit(p, st.npcGuids[i])
+        if c then e.display = c:GetDisplayId() end -- сохранить текущий облик
+    end
+    WorldDBExecute("INSERT INTO chronicle_npc_slot (entry, name, subname) VALUES (" .. slot .. ", " .. SqlStr(name) .. ", " .. SqlStr(sub) .. ")")
+    WorldDBExecute("UPDATE creature_template SET name = " .. SqlStr(name) .. ", subname = " .. SqlStr(sub) .. " WHERE entry = " .. slot)
+    Msg(p, "Переименовываю в «" .. name .. "»…")
+
+    p:RegisterEvent(function() RunCommand("reload creature_template " .. slot) end, 1000, 1)
+    p:RegisterEvent(function(_, _, _, pl)
+        local s2 = edit[pl:GetGUIDLow()]
+        if not s2 or s2.data.npcs[i] ~= e then return end -- сцену успели поменять
+        e.entry, e.name, e.subname = slot, name, (sub ~= "" and sub or nil)
+        Respawn(pl, s2, i)
+        Msg(pl, "Готово: " .. Describe(e, "npc", i))
+        Cmd.dump(pl, s2)
+    end, 2500, 1)
+end
+
+function Cmd.cast(p, st, args)
+    local e, kind, i = Selected(p, st); if not e then return end
+    if kind ~= "npc" then Msg(p, "Касты только у NPC.") return end
+    local spell = tonumber(args[1])
+    if not spell then Msg(p, "Пример: .scene cast 24173 soul 10  (soul — на душу, self — на себя, 10 — повтор каждые 10 с)") return end
+    if spell == 0 then
+        e.cast, e.castTarget, e.castEvery = nil, nil, nil
+        Respawn(p, st, i)
+        Msg(p, "Каст убран: " .. Describe(e, "npc", i))
+        return
+    end
+    local target = (args[2] == "self") and "self" or "soul"
+    e.cast, e.castTarget, e.castEvery = spell, target, tonumber(args[3]) or 0
+    Respawn(p, st, i) -- при пересоздании NPC сразу кастует (на тебя — как на душу)
+    Msg(p, "Каст: " .. Describe(e, "npc", i))
+end
+
 function Cmd.move(p, st)
     local e, kind, i = Selected(p, st); if not e then return end
     e.x, e.y, e.z, e.o = p:GetX(), p:GetY(), p:GetZ(), p:GetO()
@@ -218,6 +287,49 @@ function Cmd.del(p, st)
     Msg(p, "Удалено: " .. Describe(e, kind, i))
 end
 
+function Cmd.dump(p, st)
+    -- Служебные строки для аддона (без цвета, разделитель ~). Аддон прячет их из чата.
+    -- Не «|»: в чате WoW это служебный символ (|n — перенос строки и т. п.).
+    local function out(line) p:SendBroadcastMessage("[SCN]" .. line) end
+    if not st then out("none") return end
+    local d = st.data
+    local px, py, pz = p:GetX(), p:GetY(), p:GetZ()
+    local function dist(e) return string.format("%.1f", math.sqrt((e.x - px) ^ 2 + (e.y - py) ^ 2 + (e.z - pz) ^ 2)) end
+    out(table.concat({ "begin", d.id, d.map, #d.npcs, #d.objects,
+        st.sel and st.sel.kind or "", st.sel and st.sel.i or 0 }, "~"))
+    for i, e in ipairs(d.npcs) do
+        out(table.concat({ "npc", i, e.entry, e.tag or "", e.display or "", e.scale or 1, e.emote or 0, dist(e),
+            ((e.name or ""):gsub("[~|]", "/")), e.cast or 0, e.castTarget or "soul", e.castEvery or 0 }, "~"))
+    end
+    for i, e in ipairs(d.objects) do
+        out(table.concat({ "obj", i, e.entry, dist(e) }, "~"))
+    end
+    out("end")
+end
+
+function Cmd.pick(p, st, args)
+    local kind, i = args[1], tonumber(args[2])
+    local list = (kind == "npc" and st.data.npcs) or (kind == "obj" and st.data.objects) or nil
+    if not list or not i or not list[i] then Msg(p, "Пример: .scene pick npc 3") return end
+    st.sel = { kind = kind, i = i }
+    Msg(p, "Выбран " .. Describe(list[i], kind, i))
+end
+
+function Cmd.nudge(p, st, args)
+    local e, kind, i = Selected(p, st); if not e then return end
+    local axis, step = args[1], tonumber(args[2]) or 0.5
+    local o = p:GetO()
+    if axis == "f" then e.x = e.x + math.cos(o) * step; e.y = e.y + math.sin(o) * step
+    elseif axis == "b" then e.x = e.x - math.cos(o) * step; e.y = e.y - math.sin(o) * step
+    elseif axis == "l" then e.x = e.x + math.cos(o + math.pi / 2) * step; e.y = e.y + math.sin(o + math.pi / 2) * step
+    elseif axis == "r" then e.x = e.x + math.cos(o - math.pi / 2) * step; e.y = e.y + math.sin(o - math.pi / 2) * step
+    elseif axis == "u" then e.z = e.z + step
+    elseif axis == "d" then e.z = e.z - step
+    elseif axis == "rot" then e.o = ((e.o or 0) + math.rad(step)) % (2 * math.pi)
+    else Msg(p, "Ось: f b l r u d rot. Пример: .scene nudge f 0.5") return end
+    if kind == "npc" then Respawn(p, st, i) else RespawnObj(p, st, i) end
+end
+
 function Cmd.list(p, st)
     local d = st.data
     Msg(p, "Сцена «" .. d.id .. "», карта " .. d.map .. ": NPC " .. #d.npcs .. ", объектов " .. #d.objects .. ".")
@@ -237,7 +349,7 @@ function Cmd.stop(p, st, _, guidLow)
     Msg(p, "Редактирование закрыто, расставленное убрано.")
 end
 
-local NEEDS_SCENE = { anchor = 1, npc = 1, ring = 1, emoteall = 1, obj = 1, sel = 1, tag = 1, emote = 1, model = 1,
+local NEEDS_SCENE = { anchor = 1, npc = 1, ring = 1, emoteall = 1, pick = 1, nudge = 1, name = 1, cast = 1, obj = 1, sel = 1, tag = 1, emote = 1, model = 1,
                       scale = 1, move = 1, face = 1, del = 1, list = 1, save = 1, stop = 1 }
 
 local function OnCommand(_, player, command)
@@ -257,7 +369,7 @@ local function OnCommand(_, player, command)
     local guidLow = player:GetGUIDLow()
     local st = edit[guidLow]
     if NEEDS_SCENE[sub] and not st then Msg(player, "Сначала .scene new <id> или .scene edit <id>") return false end
-    if st and st.data.map ~= player:GetMapId() and sub ~= "new" and sub ~= "edit" and sub ~= "stop" then
+    if st and st.data.map ~= player:GetMapId() and sub ~= "new" and sub ~= "edit" and sub ~= "stop" and sub ~= "dump" then
         Msg(player, "Сцена на карте " .. st.data.map .. ", а ты на " .. player:GetMapId() .. ".") return false
     end
     fn(player, st, args, guidLow)

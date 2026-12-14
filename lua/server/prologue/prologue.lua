@@ -142,9 +142,8 @@ end
 local function Cleanup(player)
     local run = Run(player)
     if not run then return end
-    for _, guid in ipairs(run.spawns) do
-        local c = GetUnit(player, guid)
-        if c then c:DespawnOrUnsummon(0) end
+    if Chronicles and Chronicles.Scenes then
+        Chronicles.Scenes.Despawn(player, run.spawns) -- NPC и объекты сцены
     end
     runs[player:GetGUIDLow()] = nil
 end
@@ -168,7 +167,7 @@ local function ElderSay(player, key)
     local text = ELDER[Faction(player)][key]
     local elder = Elder(player)
     if elder then
-        elder:SendUnitSay(text, LANG_UNIVERSAL) -- облачко над головой и строка в чате
+        elder:ToCreature():SendUnitSay(text, LANG_UNIVERSAL) -- облачко над головой и строка в чате
     else
         Screen(player, text)                    -- запасной вариант, если старшего нет
     end
@@ -249,21 +248,21 @@ local function BeginScenes(player)
 
     -- Сцена 2. Старейшина опускает руки и говорит
     After(player, 15000, function(p)
-        local elder = Elder(p); if elder then elder:EmoteState(0) end
+        local elder = Elder(p); if elder then elder:ToCreature():EmoteState(0) end
         ElderSay(p, "greet")
     end)
     After(player, 21000, function(p) ElderSay(p, "world") end)
 
     -- Сцена 3. Ритуал завершается
     After(player, 28000, function(p)
-        local elder = Elder(p); if elder then elder:EmoteState(C.EMOTE_CHANNEL) end
+        local elder = Elder(p); if elder then elder:ToCreature():EmoteState(C.EMOTE_CHANNEL) end
         ElderSay(p, "ritual")
     end)
     -- Сцена 4. Наставница воскрешает душу
     After(player, 32000, function(p)
-        EachSpawn(p, function(c) c:EmoteState(0); c:PerformEmote(C.EMOTE_CAST) end)
+        EachSpawn(p, function(o) local c = o:ToCreature(); if c then c:EmoteState(0); c:PerformEmote(C.EMOTE_CAST) end end)
         local elder = Elder(p)
-        if elder then elder:CastSpell(p, C.RESURRECT_SPELL, true) end
+        if elder then elder:ToCreature():CastSpell(p, C.RESURRECT_SPELL, true) end
     end)
     After(player, 34000, function(p)
         local guidLow = p:GetGUIDLow()

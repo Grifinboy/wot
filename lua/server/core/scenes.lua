@@ -6,8 +6,9 @@
       id = "prologue_horde", map = 1,
       anchor = { x = .., y = .., z = .., o = .. },           -- где стоит персонаж
       npcs = {
-        { entry = 3030, x = .., y = .., z = .., o = .., tag = "elder",
-          display = 3816, scale = 1.1, emote = 468 },
+        { entry = 3030, x = .., y = .., z = .., o = .., tag = "elder", name = "Старейшина",
+          display = 3816, scale = 1.1, emote = 468,
+          cast = 24173, castTarget = "soul", castEvery = 0 },   -- каст: на душу/на себя, повтор (сек)
       },
       objects = {
         { entry = 180000, x = .., y = .., z = .., o = .. },
@@ -55,9 +56,16 @@ local function writeEntity(lines, e, isNpc)
                     "o = " .. num((e.o or 0) % (2 * math.pi)) }
     if e.tag then table.insert(parts, "tag = " .. string.format("%q", e.tag)) end
     if isNpc then
+        if e.name then table.insert(parts, "name = " .. string.format("%q", e.name)) end
+        if e.subname and e.subname ~= "" then table.insert(parts, "subname = " .. string.format("%q", e.subname)) end
         if e.display then table.insert(parts, "display = " .. e.display) end
         if e.scale and e.scale ~= 1 then table.insert(parts, "scale = " .. num(e.scale)) end
         if e.emote and e.emote ~= 0 then table.insert(parts, "emote = " .. e.emote) end
+        if e.cast and e.cast ~= 0 then
+            table.insert(parts, "cast = " .. e.cast)
+            table.insert(parts, "castTarget = " .. string.format("%q", e.castTarget or "soul"))
+            if e.castEvery and e.castEvery > 0 then table.insert(parts, "castEvery = " .. e.castEvery) end
+        end
     end
     table.insert(lines, "    { " .. table.concat(parts, ", ") .. " },")
 end
@@ -87,23 +95,42 @@ function Scenes.Save(data)
     return true
 end
 
+-- Каст NPC: на душу (soul — игрок, для которого играется сцена) или на себя (self).
+-- castEvery > 0 — повторять каждые N секунд, пока NPC существует.
+function Scenes.StartCast(c, e, soul)
+    if not e.cast or e.cast == 0 then return end
+    local spell, toSoul = e.cast, (e.castTarget or "soul") == "soul"
+    local soulGuid = soul and soul:GetGUID()
+    local function cast(cr)
+        local target = cr
+        if toSoul then target = soulGuid and cr:GetMap():GetWorldObject(soulGuid) end
+        if target then cr:CastSpell(target, spell, true) end
+    end
+    cast(c)
+    if e.castEvery and e.castEvery > 0 then
+        c:RegisterEvent(function(_, _, _, cr) if cr then cast(cr) end end, e.castEvery * 1000, 0)
+    end
+end
+
 -- Применить внешний вид и поведение NPC сцены (без SQL: всё на лету)
-function Scenes.ApplyNpc(c, e, phase)
+function Scenes.ApplyNpc(c, e, phase, soul)
     c:SetFaction(FACTION_FRIENDLY)
     c:SetNPCFlags(0)                      -- без меню наставника/торговца
     if e.display then c:SetDisplayId(e.display) end
     if e.scale then c:SetScale(e.scale) end
     c:EmoteState(e.emote or 0)
     if phase then c:SetPhaseMask(phase, true) end
+    Scenes.StartCast(c, e, soul)
 end
 
+-- owner — игрок, от имени которого создаются NPC; он же «душа» для кастов на душу
 function Scenes.SpawnNpc(owner, e, phase)
     local c = owner:SpawnCreature(e.entry, e.x, e.y, e.z, e.o, SUMMON_MANUAL)
     if not c then
         print("[Chronicles] scenes: не удалось создать NPC " .. tostring(e.entry))
         return nil
     end
-    Scenes.ApplyNpc(c, e, phase)
+    Scenes.ApplyNpc(c, e, phase, owner)
     return c
 end
 
