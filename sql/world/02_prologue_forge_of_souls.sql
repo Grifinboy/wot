@@ -22,8 +22,8 @@ WHERE t.`map_id` = 632 AND t.`difficulty` = 0;
 
 -- 4. Существа пролога (диапазон id Хроник: 9100000+)
 --    Создаются копированием существующих шаблонов, чтобы не зависеть от порядка столбцов.
-DELETE FROM `creature_template`       WHERE `entry` IN (9100001, 9100002, 9100003, 9100004, 9100005, 9100006);
-DELETE FROM `creature_template_model` WHERE `CreatureID` IN (9100001, 9100002, 9100003, 9100004, 9100005, 9100006);
+DELETE FROM `creature_template`       WHERE `entry` IN (9100001, 9100002, 9100003, 9100004, 9100005, 9100006, 9100007, 9100008);
+DELETE FROM `creature_template_model` WHERE `CreatureID` IN (9100001, 9100002, 9100003, 9100004, 9100005, 9100006, 9100007, 9100008);
 
 DROP TEMPORARY TABLE IF EXISTS `tmp_ct`;
 CREATE TEMPORARY TABLE `tmp_ct` LIKE `creature_template`;
@@ -63,6 +63,16 @@ UPDATE `tmp_ct` SET `entry` = 9100005, `name` = 'Шаман круга', `subnam
 INSERT INTO `creature_template` SELECT * FROM `tmp_ct`;
 UPDATE `tmp_ct` SET `entry` = 9100006, `name` = 'Старейшина Тахо Голос Предков', `subname` = 'Призывающий души';
 INSERT INTO `creature_template` SELECT * FROM `tmp_ct`;
+DELETE FROM `tmp_ct`;
+
+-- Альянс: 9100007 друиды круга, 9100008 архидруид (основа: эльфийский друид-наставник Mathrengyl Bearwalker 4217)
+INSERT INTO `tmp_ct` SELECT * FROM `creature_template` WHERE `entry` = 4217;
+UPDATE `tmp_ct` SET `entry` = 9100007, `name` = 'Друид круга', `subname` = 'Кенарийский круг', `AIName` = '', `ScriptName` = '',
+  `minlevel` = 60, `maxlevel` = 60, `faction` = 35, `npcflag` = 0, `gossip_menu_id` = 0, `unit_flags` = 2,
+  `lootid` = 0, `mingold` = 0, `maxgold` = 0, `VerifiedBuild` = 0;
+INSERT INTO `creature_template` SELECT * FROM `tmp_ct`;
+UPDATE `tmp_ct` SET `entry` = 9100008, `name` = 'Архидруид Лаэлин Зов Луны', `subname` = 'Призывающий души';
+INSERT INTO `creature_template` SELECT * FROM `tmp_ct`;
 DROP TEMPORARY TABLE `tmp_ct`;
 
 -- Модели: Голос у обеих фракций = шар Света (Razaani Light Orb, 17200),
@@ -78,7 +88,14 @@ INSERT INTO `creature_template_model` (`CreatureID`, `Idx`, `CreatureDisplayID`,
 (9100005, 2, 2082,  1,   1, 0),
 (9100005, 3, 10180, 1,   1, 0),
 -- старейшина (Narm Skychaser)
-(9100006, 0, 3816,  1.1, 1, 0);
+(9100006, 0, 3816,  1.1, 1, 0),
+-- Альянс: друиды круга — эльфийские друиды-наставники (Mardant, Denatharion, Fylerian, Sheldras)
+(9100007, 0, 1732,  1,   1, 0),
+(9100007, 1, 2250,  1,   1, 0),
+(9100007, 2, 2255,  1,   1, 0),
+(9100007, 3, 3300,  1,   1, 0),
+-- архидруид (Mathrengyl Bearwalker)
+(9100008, 0, 2261,  1.1, 1, 0);
 
 -- Убрать возможные аддоны/ауры, унаследованные по entry (у новых entry их нет, но на случай повторного запуска)
-DELETE FROM `creature_template_addon` WHERE `entry` IN (9100001, 9100002, 9100003, 9100004, 9100005, 9100006);
+DELETE FROM `creature_template_addon` WHERE `entry` IN (9100001, 9100002, 9100003, 9100004, 9100005, 9100006, 9100007, 9100008);

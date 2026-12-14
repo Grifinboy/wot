@@ -21,8 +21,11 @@ local C = {
     NPC_SOUL  = 9100002,
     NPC_BOSS  = 9100003,
     NPC_ADAL  = 18481,
-    NPC_SHAMAN = 9100005, -- шаманы круга
-    NPC_ELDER  = 9100006, -- Старейшина Тахо Голос Предков
+    -- Круг призыва: у Орды таурены-шаманы, у Альянса ночные эльфы-друиды
+    CIRCLE = {
+        horde    = { member = 9100005, elder = 9100006 }, -- шаманы круга, Старейшина Тахо Голос Предков
+        alliance = { member = 9100007, elder = 9100008 }, -- друиды круга, Архидруид Лаэлин Зов Луны
+    },
 
     CIRCLE_COUNT  = 6,    -- шаманов в круге (плюс старейшина перед персонажем)
     CIRCLE_RADIUS = 6,
@@ -77,12 +80,29 @@ local function Screen(player, text)
 end
 
 local ELDER = {
-    greet  = "Добро пожаловать, душа! Мы рады тебе! И надеемся, ты нам поможешь!",
-    world  = "Этот мир зовётся Азерот. Его память истекает кровью, и предки привели тебя, чтобы ты её запомнил.",
-    fight  = "Тени почуяли тебя! Сражайся, душа, мы держим круг!",
-    boss   = "Осторожно! Большая тень! Она хочет забрать твой свет!",
-    win    = "Ты справился. Предки видели это. Иди к свету, он проведёт тебя дальше.",
+    horde = {
+        greet = "Добро пожаловать, душа! Мы рады тебе! И надеемся, ты нам поможешь!",
+        world = "Этот мир зовётся Азерот. Его память истекает кровью, и предки привели тебя, чтобы ты её запомнил.",
+        fight = "Тени почуяли тебя! Сражайся, душа, мы держим круг!",
+        boss  = "Осторожно! Большая тень! Она хочет забрать твой свет!",
+        win   = "Ты справился. Предки видели это. Иди к свету, он проведёт тебя дальше.",
+    },
+    alliance = {
+        greet = "Добро пожаловать, душа! Мы рады тебе! И надеемся, ты нам поможешь!",
+        world = "Этот мир зовётся Азерот. Его память истекает кровью, и Элуна привела тебя, чтобы ты её запомнил.",
+        fight = "Тени почуяли тебя! Сражайся, душа, круг не разомкнётся!",
+        boss  = "Берегись! Большая тень! Она хочет погасить твой свет!",
+        win   = "Ты справился. Элуна видела это. Иди к свету, он проведёт тебя дальше.",
+    },
 }
+
+local function Faction(player)
+    return (player:GetTeam() == TEAM_HORDE) and "horde" or "alliance"
+end
+
+local function Line(player, key)
+    return ELDER[Faction(player)][key]
+end
 
 ------------------------------------------------------------------------
 -- База персонажей
@@ -165,10 +185,11 @@ local function SpawnCircle(player, run)
         if c then c:EmoteState(C.EMOTE_CHANNEL) end
         return c
     end
-    local elder = place(C.NPC_ELDER, po) -- старейшина прямо перед персонажем
+    local circle = C.CIRCLE[Faction(player)]
+    local elder = place(circle.elder, po) -- старейшина прямо перед персонажем
     if elder then run.elderGuid = elder:GetGUID() end
     for i = 1, C.CIRCLE_COUNT do
-        place(C.NPC_SHAMAN, po + (2 * math.pi) * i / (C.CIRCLE_COUNT + 1))
+        place(circle.member, po + (2 * math.pi) * i / (C.CIRCLE_COUNT + 1))
     end
 end
 
@@ -214,8 +235,8 @@ local function BeginScenes(player)
     end)
 
     -- Сцена 2. Старейшина опускает руки и говорит
-    After(player, t + 14000, function(p) local r = runs[p:GetInstanceId()]; if r then ElderEmote(p, r, 0); ElderSay(p, r, ELDER.greet) end end)
-    After(player, t + 20000, function(p) local r = runs[p:GetInstanceId()]; if r then ElderSay(p, r, ELDER.world) end end)
+    After(player, t + 14000, function(p) local r = runs[p:GetInstanceId()]; if r then ElderEmote(p, r, 0); ElderSay(p, r, Line(p, "greet")) end end)
+    After(player, t + 20000, function(p) local r = runs[p:GetInstanceId()]; if r then ElderSay(p, r, Line(p, "world")) end end)
 
     -- Сцена 3. Испытание
     After(player, t + 29000, function(p) StartTrial(p) end)
@@ -228,7 +249,7 @@ StartTrial = function(player)
 
     SetGhost(player, false)
     player:SetRooted(false)
-    ElderSay(player, run, ELDER.fight)
+    ElderSay(player, run, Line(player, "fight"))
     Sys(player, "Душа пробуждается. Из стен выходит что-то голодное.")
 
     run.soulsLeft = C.SOULS_COUNT
@@ -245,7 +266,7 @@ StartBoss = function(player)
     if not run or run.stage ~= 2 then return end
     run.stage = 3
 
-    ElderSay(player, run, ELDER.boss)
+    ElderSay(player, run, Line(player, "boss"))
     Sys(player, "Внимание: обнаружен крупный фрагмент. Рекомендация: не стоять на месте.")
     local x, y, z, o = Ahead(player, 10)
     local boss = Spawn(player, run, C.NPC_BOSS, x, y, z, o)
@@ -268,7 +289,7 @@ FinishPrologue = function(player)
     if not run or run.stage ~= 3 then return end
     run.stage = 4
 
-    ElderSay(player, run, ELDER.win)
+    ElderSay(player, run, Line(player, "win"))
     Sys(player, "Испытание пройдено. Душа стабилизирована.", "reward")
     After(player, 3000, function(p) Screen(p, "Свет становится ярче…") end)
     After(player, 6000, function(p)
