@@ -21,6 +21,7 @@
 | [docs/campaign.md](docs/campaign.md) | Акты, главы, уровни, типы битв |
 | [docs/editor.md](docs/editor.md) | Внутриигровой редактор глав |
 | [docs/tech.md](docs/tech.md) | Техническая основа и ограничения без патча |
+| [docs/architecture.md](docs/architecture.md) | Архитектура: компоненты, жизненный цикл главы, движок сценариев |
 | [docs/roadmap.md](docs/roadmap.md) | План разработки |
 
 ## Структура репозитория
