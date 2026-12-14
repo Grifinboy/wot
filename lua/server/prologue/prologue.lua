@@ -358,7 +358,7 @@ local function OnCommand(_, player, command)
     if not player or not command then return end
     command = command:lower():gsub("^%s*%.?", ""):gsub("%s+$", "")
     if command ~= "prologue" then return end
-    if not player:IsGM() then return end
+    if player:GetGMRank() < 1 then return end -- аккаунт GM, режим .gm on не нужен
     local guidLow = player:GetGUIDLow()
     DbEnsureRow(guidLow)
     DbSetPrologueDone(guidLow, false)
