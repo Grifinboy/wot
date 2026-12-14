@@ -221,7 +221,7 @@ local function LifeTick(c,e,life)
         life.travel=nil; life.state="combat"; life.nextAt=now+8
         return
     end
-    if e.motion or (e.busyUntil or 0)>now then return end
+    if e.motion or life.hold or (e.busyUntil or 0)>now then return end
     if c:IsRooted() or c:IsCasting() then return end
 
     if life.travel then
@@ -336,7 +336,18 @@ local function Act(c,p,e,a)
         c:PerformEmote(EMOTES[a.value]); return true
     end
     if e.motion and e.motion.owner~=p:GetGUIDLow() and p:GetGMRank()<1 then return false end
-    if k=="stop" then PauseLife(c,e,CFG.LIFE_CHAT_PAUSE); Stop(c,e); return true end
+    if k=="stop" then
+        PauseLife(c,e,CFG.LIFE_CHAT_PAUSE); Stop(c,e)
+        if e.life then e.life.hold=p:GetGUIDLow(); e.life.state="waiting" end
+        return true
+    end
+    if k=="resume_life" then
+        if not e.life then return false end
+        if e.life.hold and e.life.hold~=p:GetGUIDLow() and p:GetGMRank()<1 then return false end
+        Stop(c,e); e.life.hold=nil; e.life.nextAt=os.time(); e.busyUntil=0
+        return true
+    end
+    if e.life and e.life.hold and e.life.hold~=p:GetGUIDLow() and p:GetGMRank()<1 then return false end
     if c:IsRooted() then return false end
     local point
     if k=="return_home" then point=e.anchor
@@ -347,7 +358,10 @@ local function Act(c,p,e,a)
             point=Position(p)
             local x,y=c:GetX()-point.x,c:GetY()-point.y
             local d=math.sqrt(x*x+y*y)
-            if d<3 then Stop(c,e); c:SetFacingToObject(p); return true end
+            if d<3 then
+                Stop(c,e); if e.life then e.life.hold=nil end
+                c:SetFacingToObject(p); return true
+            end
             point.x,point.y=point.x+x/d*2.5,point.y+y/d*2.5
         end
     else return false end
@@ -358,9 +372,10 @@ local function Act(c,p,e,a)
         if k=="follow_player" then deadline=nil else deadline=TravelDeadline(c,point) end
     end
     local m={owner=p:GetGUIDLow(),deadline=deadline,kind=k}
-    e.motion=m
-    if k=="follow_player" then c:MoveFollow(p,3,math.pi)
+    if k=="follow_player" then c:SetWalk(false); c:MoveFollow(p,3,math.pi)
     else c:MoveTo(1,point.x,point.y,point.z,true) end
+    if e.life then e.life.hold=nil end
+    e.motion=m
     local function Check(_,_,_,cr)
         if not cr or npcs[cr:GetGUIDLow()]~=e or e.motion~=m then return end
         if not cr:IsAlive() or cr:IsInCombat() then e.motion=nil; return end
@@ -386,6 +401,7 @@ local function ActionPrompt(c,p,e)
         .."Разрешены {\"type\":\"face_player\"}, follow_player, approach_player, stop, return_home, "
         .."move_to с target (ID точки), emote с value (bow, wave, cheer, laugh, kneel, point, salute, dance). "
         .."Не более одного движения за ответ. Не выдумывай точки или координаты. "
+        .."Явные допустимые команды игрока выполняй обязательно, несмотря на характер роли: укажи действие в actions, а не только обещание. Не повторяй старые действия без новой просьбы. "
         ..(e.free and "Свободное перемещение по текущей карте, сопровождение без лимита времени до остановки. " or "Сопровождение до 30 секунд в радиусе 60 ярдов от исходного места. ")
         .."NPC: "..c:GetName().."; игрок: "..p:GetName().."; дистанция: "..math.floor(c:GetDistance(p))
         .."; точки: "..(#ids>0 and table.concat(ids,", ") or "нет")
@@ -680,7 +696,71 @@ Request = function(player, c, retry)
         OnResponse(npcLow, playerLow, convKey, retry, request, entry))
 end
 
+-- Explicit chat commands are executed locally, without HTTP, model or cooldown.
+local DIRECT={}
+local function AddDirect(kind,reply,words,value)
+    for _,word in ipairs(words) do DIRECT[word]={type=kind,value=value,reply=reply} end
+end
+AddDirect("follow_player","Иду за тобой.",{"иди за мной","следуй за мной","пошли","пойдем","пойдём","пошли со мной","идем со мной","пойдем со мной","пойдём со мной","беги за мной","follow me"})
+AddDirect("approach_player","Подхожу.",{"подойди","подойди ко мне","иди сюда","иди ко мне","сюда","come here"})
+AddDirect("stop","Жду здесь.",{"стой","стоп","остановись","жди","жди здесь","стой здесь","не двигайся","останься здесь","stop","wait"})
+AddDirect("resume_life","Продолжаю свои дела.",{"гуляй","можешь идти","продолжай гулять","иди по своим делам"})
+AddDirect("return_home","Возвращаюсь домой.",{"иди домой","вернись домой","возвращайся домой"})
+AddDirect("face_player","Слушаю.",{"повернись ко мне","посмотри на меня"})
+AddDirect("emote","",{"потанцуй","танцуй","танцуй для меня"},"dance")
+AddDirect("emote","",{"поклонись"},"bow")
+AddDirect("emote","",{"помаши рукой","помаши"},"wave")
+AddDirect("emote","",{"встань на колени"},"kneel")
+local lowerRu={}
+do
+    local upper="АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ"
+    local lower="абвгдеёжзийклмнопрстуфхцчшщъыьэюя"
+    for i=1,#upper,2 do lowerRu[upper:sub(i,i+1)]=lower:sub(i,i+1) end
+end
+local function NormalizeCommand(text)
+    return text:lower():gsub("[\208\209][\128-\191]",function(ch) return lowerRu[ch] or ch end)
+        :gsub("[%s%p]+$",""):gsub("^%s+",""):gsub("%s+"," ")
+end
+local function DirectAction(player,c,e,text)
+    local command=NormalizeCommand(text)
+    -- Optional addressing by actual name or persona first name.
+    local persona=Persona(e.persona)
+    local names={c:GetName(),persona and persona.name or ""}
+    for _,name in ipairs(names) do
+        local prefix=NormalizeCommand(name)
+        local first=prefix:match("^%S+")
+        for _,n in ipairs({prefix,first or ""}) do
+            if #n>0 and command:sub(1,#n+1)==n.."," then
+                command=NormalizeCommand(command:sub(#n+2)); break
+            end
+        end
+    end
+    command=command:gsub("^пожалуйста,%s*",""):gsub("^пожалуйста%s+",""):gsub(",?%s+пожалуйста$","")
+    local action=DIRECT[command]
+    if not action then
+        local id=command:match("^иди к точке ([a-z][a-z0-9_]*)$")
+        if id then action={type="move_to",target=id,reply="Иду к указанной точке."} end
+    end
+    if not action then return false end
+    local ok,done=pcall(Act,c,player,e,action)
+    if not ok then print("[Chronicles] AI direct action: "..tostring(done)) end
+    if not ok or not done then
+        Notify(player,"Команда не выполнена: "..action.type..". Проверь дистанцию, бой, владельца движения и режим жизни.")
+        return true
+    end
+    -- An older model reply must not override a newer explicit order.
+    local prefix=tostring(c:GetGUIDLow())..":"
+    for k in pairs(pending) do
+        if k:sub(1,#prefix)==prefix then pending[k]=nil end
+    end
+    if action.reply~="" then Speak(c,c:GetName(),action.reply,false) end
+    return true
+end
+
 function Ai.Ask(player, c, text)
+    local entry=npcs[c:GetGUIDLow()]
+    if not entry or not SameWorld(c,player) or c:GetDistance(player)>CFG.RANGE then return false end
+    if DirectAction(player,c,entry,text) then return true end
     if not key and not LoadConfig() then
         if player:GetGMRank() > 0 then Notify(player, "Нет ключа API: положи его в lua/server/ai/key.txt (provider=openai, key=...) и сделай reload ale.") end
         return false
@@ -692,8 +772,6 @@ function Ai.Ask(player, c, text)
     if pending[convKey] and now - pending[convKey].time < CFG.PENDING_TTL then return false end
     if lastAsk[playerLow] and now - lastAsk[playerLow] < CFG.COOLDOWN then return false end
     lastAsk[playerLow] = now
-    local entry=npcs[npcLow]
-    if not entry then return false end
     entry.busyUntil=now+CFG.LIFE_CHAT_PAUSE
     PauseLife(c,entry,CFG.LIFE_CHAT_PAUSE)
 
@@ -760,7 +838,11 @@ end
 local function OnChat(_, player, msg, chatType)
     if chatType ~= CHAT_MSG_SAY or not msg or msg:sub(1, 1) == "." then return end
     if next(npcs) == nil then return end
-    local c = NearestLiving(player)
+    local selected=player:GetSelection()
+    local c=selected and selected:ToCreature()
+    if not c or not npcs[c:GetGUIDLow()] or not SameWorld(c,player) or c:GetDistance(player)>CFG.RANGE then
+        c=NearestLiving(player)
+    end
     if c then Ai.Ask(player, c, msg) end
     -- сообщение игрока не трогаем: он говорит как обычно
 end
