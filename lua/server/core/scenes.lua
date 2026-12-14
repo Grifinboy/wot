@@ -144,14 +144,17 @@ function Scenes.SpawnObject(owner, e, phase)
     return go
 end
 
--- Расставить всю сцену. Возвращает { guids = {...}, tags = { tag = guid } }
-function Scenes.Spawn(owner, data, phase)
+-- Расставить всю сцену. Возвращает { guids = {...}, tags = { tag = guid } }.
+-- onNpc(c, e) вызывается сразу после создания каждого NPC: в этот момент объект точно действителен,
+-- поэтому на нём удобно сразу повесить таймеры реплик и кастов (c:RegisterEvent).
+function Scenes.Spawn(owner, data, phase, onNpc)
     local res = { guids = {}, tags = {} }
     for _, e in ipairs(data.npcs) do
         local c = Scenes.SpawnNpc(owner, e, phase)
         if c then
             table.insert(res.guids, c:GetGUID())
             if e.tag then res.tags[e.tag] = c:GetGUID() end
+            if onNpc then onNpc(c, e) end
         end
     end
     for _, e in ipairs(data.objects) do

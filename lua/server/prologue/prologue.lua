@@ -46,7 +46,6 @@ local C = {
     ROOT_AURA     = 42716,-- обездвиживание без визуала (Self Root Forever)
     WISP_DISPLAY  = 10045,-- персонаж — огонёк до перерождения
     RESURRECT_SPELL = 24173, -- заклинание наставницы: воскрешение души в круге
-    NPC_ADAL      = 18481,
 
     SCENE_DELAY   = 4000, -- пауза после переноса: клиент должен выйти из экрана загрузки
 }
@@ -157,20 +156,9 @@ local function EachSpawn(player, fn)
     end
 end
 
-local function Elder(player)
-    local run = Run(player)
-    return run and GetUnit(player, run.elderGuid)
-end
-
-local function ElderSay(player, key)
-    if not Run(player) then return end
-    local text = ELDER[Faction(player)][key]
-    local elder = Elder(player)
-    if elder then
-        elder:ToCreature():SendUnitSay(text, LANG_UNIVERSAL) -- облачко над головой и строка в чате
-    else
-        Screen(player, text)                    -- запасной вариант, если старшего нет
-    end
+-- Таймер на существе: колбэк получает само существо, искать его по GUID не нужно
+local function On(c, ms, fn)
+    c:RegisterEvent(function(_, _, _, cr) if cr then fn(cr) end end, ms, 1)
 end
 
 local function DefaultScene(player)
@@ -220,15 +208,47 @@ local function BeginScenes(player)
         Sys(player, "Ошибка пролога: модуль сцен не загружен (core/scenes.lua).", "glitch")
         return
     end
-    local res = Scenes.Spawn(player, PrologueScene(player), C.USE_PHASE and C.PHASE or nil)
+    -- Всё, что делают NPC (реплики, анимации, воскрешение), планируется на них самих в момент появления
+    local lines = ELDER[Faction(player)]
+    local elder, members = nil, {}
+    local res = Scenes.Spawn(player, PrologueScene(player), C.USE_PHASE and C.PHASE or nil, function(c, e)
+        if e.tag == "elder" and not elder then elder = c else table.insert(members, c) end
+    end)
     run.spawns = res.guids
-    run.elderGuid = res.tags.elder or res.guids[1]
     if #run.spawns == 0 then
         runs[guidLow] = nil
         Sys(player, "Ошибка пролога: круг призыва не создан, подробности в консоли worldserver.", "glitch")
         return
     end
+    if not elder then
+        elder = table.remove(members, 1)
+        print("[Chronicles] prologue: в сцене нет NPC с меткой elder, говорит первый NPC")
+    end
     if C.USE_PHASE then player:SetPhaseMask(C.PHASE, true) end
+
+    local function soul() return GetPlayerByGUID(GetPlayerGUID(guidLow)) end
+    local function say(key) return function(c) c:SendUnitSay(lines[key], LANG_UNIVERSAL) end end
+
+    -- Наставница
+    On(elder, 1000,  say("dark1"))                    -- «Ты помнишь свет фар?»
+    On(elder, 5000,  say("dark2"))
+    On(elder, 9000,  say("dark3"))
+    On(elder, 15000, function(c) c:EmoteState(0); say("greet")(c) end)            -- опускает руки
+    On(elder, 21000, say("world"))
+    On(elder, 28000, function(c) c:EmoteState(C.EMOTE_CHANNEL); say("ritual")(c) end)
+    On(elder, 32000, function(c)                                                   -- воскрешение
+        c:EmoteState(0); c:PerformEmote(C.EMOTE_CAST)
+        local p = soul()
+        if p then c:CastSpell(p, C.RESURRECT_SPELL, true) end
+    end)
+    On(elder, 37000, say("bye"))
+    -- Остальной круг: финальный каст вместе с наставницей
+    for _, m in ipairs(members) do
+        On(m, 32000, function(c) c:EmoteState(0); c:PerformEmote(C.EMOTE_CAST) end)
+    end
+    -- Страховка: круг исчезает сам, даже если персонаж вышел из игры
+    for _, c in ipairs(members) do On(c, 50000, function(cr) cr:DespawnOrUnsummon(0) end) end
+    On(elder, 50000, function(cr) cr:DespawnOrUnsummon(0) end)
 
     -- Персонаж: огонёк, «Призрак», обездвижен
     player:SetDisplayId(C.WISP_DISPLAY)
@@ -237,36 +257,12 @@ local function BeginScenes(player)
     player:SetRooted(true)
     After(player, 3000, function(p) if Run(p) then p:AddAura(C.ROOT_AURA, p); p:SetRooted(true) end end)
 
-    -- Сцена 1. Наставница напоминает душе, что с ней случилось
-    After(player, 1000,  function(p) ElderSay(p, "dark1") end)
-    After(player, 5000,  function(p) ElderSay(p, "dark2") end)
-    After(player, 9000,  function(p) ElderSay(p, "dark3") end)
     After(player, 12000, function(p)
         Sys(p, "Обнаружено: вы мертвы. Это нормально. Продолжаем.")
         Sys(p, "Причина смерти: грузовик. Классика.")
     end)
-
-    -- Сцена 2. Старейшина опускает руки и говорит
-    After(player, 15000, function(p)
-        local elder = Elder(p); if elder then elder:ToCreature():EmoteState(0) end
-        ElderSay(p, "greet")
-    end)
-    After(player, 21000, function(p) ElderSay(p, "world") end)
-
-    -- Сцена 3. Ритуал завершается
-    After(player, 28000, function(p)
-        local elder = Elder(p); if elder then elder:ToCreature():EmoteState(C.EMOTE_CHANNEL) end
-        ElderSay(p, "ritual")
-    end)
-    -- Сцена 4. Наставница воскрешает душу
-    After(player, 32000, function(p)
-        EachSpawn(p, function(o) local c = o:ToCreature(); if c then c:EmoteState(0); c:PerformEmote(C.EMOTE_CAST) end end)
-        local elder = Elder(p)
-        if elder then elder:ToCreature():CastSpell(p, C.RESURRECT_SPELL, true) end
-    end)
     After(player, 34000, function(p)
-        local guidLow = p:GetGUIDLow()
-        DbSetPrologueDone(guidLow, true)
+        DbSetPrologueDone(p:GetGUIDLow(), true)
         p:RemoveAura(C.GHOST_AURA)
         p:RemoveAura(C.ROOT_AURA)
         p:SetRooted(false)
@@ -275,12 +271,11 @@ local function BeginScenes(player)
         Sys(p, "Душа обретает тело.")
         Sys(p, "Ритуал призыва завершён. Мир: Азерот. Уровень: " .. p:GetLevel() .. ". Знание истории: 0,5%.")
     end)
-    After(player, 37000, function(p) ElderSay(p, "bye") end)
     After(player, 41000, function(p)
         Sys(p, "Предупреждение: знания из игры «World of Warcraft» не засчитываются.")
     end)
 
-    -- Сцена 5. Свет переносит в Шаттрат
+    -- Свет переносит в Шаттрат
     After(player, 45000, function(p)
         Cleanup(p)
         if C.USE_PHASE then p:SetPhaseMask(C.PHASE_NORMAL, true) end
@@ -296,12 +291,7 @@ local function OnRebirth(player)
         Sys(p, "Местоположение: Шаттрат, Запределье. Да, это не Азерот. Да, мы в курсе.")
     end)
     After(player, 8000, function(p)
-        local text = "Добро пожаловать, дитя другого мира. Свет укроет тебя, пока ты проходишь свой путь."
-        local adal = p:GetNearestCreature(200, C.NPC_ADAL)
-        if adal then adal:SendUnitWhisper(text, LANG_UNIVERSAL, p) end
-    end)
-    After(player, 12000, function(p)
-        Sys(p, "Статус: «Призванный». Летописец ещё раскладывает свои свитки. Ожидайте.")
+        Sys(p, "Статус: «Призванный». Найдите того, кто ждёт вас на Террасе Света.")
     end)
 end
 
