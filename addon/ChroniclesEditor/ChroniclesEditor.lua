@@ -246,6 +246,7 @@ Btn("Сохранить", 85, 169, -32, function() Do("save") end)
 Btn("Закрыть", 75, 256, -32, function() Do("stop") end)
 Btn("Душа стоит здесь", 150, 20, -58, function() Do("anchor") end)
 Btn("Обновить", 90, 175, -58, function() Scene("dump") end)
+Btn("Очистить вокруг", 100, 268, -58, function() Do("clear") end)
 
 -- NPC
 Label("|cffffd100Поставить NPC|r", 22, -90, "GameFontNormal")

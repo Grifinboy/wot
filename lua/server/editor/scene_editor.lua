@@ -23,6 +23,7 @@
   .scene list                     что есть в сцене
   .scene save                     сохранить в файл
   .scene stop                     убрать расставленное (несохранённое пропадёт)
+  .scene clear [радиус]           убрать ВСЕ временные NPC вокруг (не из базы), по умолчанию 60 м
 
   Управление сценами:
   .scene ls                       список сохранённых сцен
@@ -378,6 +379,19 @@ function Cmd.saytest(p, _, args)
     c:SendUnitSay(text, 0)
 end
 
+function Cmd.clear(p, st, args, guidLow)
+    local r = tonumber(args[1]) or 60
+    local n = 0
+    for _, c in ipairs(p:GetCreaturesInRange(r) or {}) do
+        if c:GetDBTableGUIDLow() == 0 then -- временный: создан скриптом/командой, в базе его нет
+            c:DespawnOrUnsummon(0)
+            n = n + 1
+        end
+    end
+    if st then st.npcGuids = {}; st.objGuids = {} end -- расставленное редактором тоже убрано
+    Msg(p, "Убрано временных NPC в радиусе " .. r .. " м: " .. n .. ".")
+end
+
 function Cmd.where(p)
     local zone = p:GetZoneId()
     p:SendBroadcastMessage(string.format("[SCN]pos~%d~%.3f~%.3f~%.3f~%.3f~%d",
@@ -508,7 +522,7 @@ local function OnCommand(_, player, command)
     local guidLow = player:GetGUIDLow()
     local st = edit[guidLow]
     if NEEDS_SCENE[sub] and not st then Msg(player, "Сначала .scene new <id> или .scene edit <id>") return false end
-    if st and st.data.map ~= player:GetMapId() and not ({ new = 1, edit = 1, stop = 1, dump = 1, ls = 1, ["goto"] = 1, remove = 1, play = 1, moveto = 1, copy = 1, telelist = 1, where = 1, saytest = 1 })[sub] then
+    if st and st.data.map ~= player:GetMapId() and not ({ new = 1, edit = 1, stop = 1, dump = 1, ls = 1, ["goto"] = 1, remove = 1, play = 1, moveto = 1, copy = 1, telelist = 1, where = 1, saytest = 1, clear = 1 })[sub] then
         Msg(player, "Сцена на карте " .. st.data.map .. ", а ты на " .. player:GetMapId() .. ".") return false
     end
     fn(player, st, args, guidLow)
