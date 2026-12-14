@@ -37,6 +37,7 @@
   Телепорт:
   .scene telelist [фильтр]        точки телепорта сервера (game_tele) для вкладки «Телепорт»
   .scene where                    твои координаты (для копирования из окна билдера)
+  .scene saytest [текст]          выделенный NPC говорит тем же способом, что и наставница; + его данные
 
   Для аддона-билдера (ChroniclesEditor):
   .scene dump                     состояние сцены служебными строками [SCN]...
@@ -365,6 +366,18 @@ function Cmd.play(p, _, args)
     Msg(p, "Показ сцены «" .. d.id .. "» на 60 секунд: NPC " .. n .. ".")
 end
 
+function Cmd.saytest(p, _, args)
+    local t = p:GetSelection()
+    local c = t and t:ToCreature()
+    if not c then Msg(p, "Выдели NPC и повтори .scene saytest") return end
+    Msg(p, string.format("entry %d, guid %d, из базы: %s, фракция %d, unit_flags %d, npc_flags %d",
+        c:GetEntry(), c:GetGUIDLow(), tostring(c:GetDBTableGUIDLow()), c:GetFaction(), c:GetUnitFlags(), c:GetNPCFlags()))
+    Msg(p, "хозяин: " .. tostring(c:GetOwnerGUID()) .. ", создатель: " .. tostring(c:GetCreatorGUID()))
+    local text = table.concat(args, " ")
+    if text == "" then text = "Проверка облачка (скрипт)" end
+    c:SendUnitSay(text, 0)
+end
+
 function Cmd.where(p)
     local zone = p:GetZoneId()
     p:SendBroadcastMessage(string.format("[SCN]pos~%d~%.3f~%.3f~%.3f~%.3f~%d",
@@ -495,7 +508,7 @@ local function OnCommand(_, player, command)
     local guidLow = player:GetGUIDLow()
     local st = edit[guidLow]
     if NEEDS_SCENE[sub] and not st then Msg(player, "Сначала .scene new <id> или .scene edit <id>") return false end
-    if st and st.data.map ~= player:GetMapId() and not ({ new = 1, edit = 1, stop = 1, dump = 1, ls = 1, ["goto"] = 1, remove = 1, play = 1, moveto = 1, copy = 1, telelist = 1, where = 1 })[sub] then
+    if st and st.data.map ~= player:GetMapId() and not ({ new = 1, edit = 1, stop = 1, dump = 1, ls = 1, ["goto"] = 1, remove = 1, play = 1, moveto = 1, copy = 1, telelist = 1, where = 1, saytest = 1 })[sub] then
         Msg(player, "Сцена на карте " .. st.data.map .. ", а ты на " .. player:GetMapId() .. ".") return false
     end
     fn(player, st, args, guidLow)
