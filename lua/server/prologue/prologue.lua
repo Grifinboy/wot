@@ -31,6 +31,7 @@ local C = {
     REBIRTH_SPELL = 635,  -- Свет небес (ранг 1): визуальная вспышка при перерождении
 
     SOULS_COUNT = 3,
+    WISP_DISPLAY = 10045, -- персонаж в прологе — огонёк (как душа ночного эльфа после смерти)
 }
 
 local EV_LOGIN, EV_LOGOUT, EV_KILLED_BY_CREATURE = 3, 4, 8
@@ -161,6 +162,7 @@ local function BeginScenes(player)
 
     -- Сцена 1. Темнота
     SetGhost(player, true)
+    player:SetDisplayId(C.WISP_DISPLAY)
     player:SetRooted(true)
     After(player, 3000, function(p) if runs[p:GetInstanceId()] and runs[p:GetInstanceId()].stage == 1 then p:SetRooted(true) end end)
     local vx, vy, vz, vo = Ahead(player, 6)
@@ -193,7 +195,7 @@ StartTrial = function(player)
 
     SetGhost(player, false)
     player:SetRooted(false)
-    Sys(player, "Душа обретает форму. Из стен выходит что-то голодное.")
+    Sys(player, "Душа пробуждается. Из стен выходит что-то голодное.")
 
     run.soulsLeft = C.SOULS_COUNT
     for i = 1, C.SOULS_COUNT do
@@ -248,8 +250,10 @@ local function OnRebirth(player)
     rebirth[guidLow] = nil
     DbSetPrologueDone(guidLow, true)
 
+    player:DeMorph()
     player:CastSpell(player, C.REBIRTH_SPELL, true)
     if player:GetLevel() < 2 then player:SetLevel(2) end
+    Sys(player, "Душа обретает тело.", "reward")
 
     After(player, 1500, function(p)
         Sys(p, "Душа принята. Мир: Азерот. Уровень: " .. p:GetLevel() .. ". Знание истории: 0,5%.")
@@ -343,6 +347,7 @@ local function OnKilledByCreature(_, killer, player)
     local total = run.deaths + 1 -- первая смерть была ещё в нашем мире
     After(player, 3000, function(p)
         p:ResurrectPlayer(100)
+        p:SetDisplayId(C.WISP_DISPLAY)
         Sys(p, "Вы умерли снова. Статистика смертей: " .. total .. ". Средний показатель призванных: 1,3.")
         Sys(p, "Хорошая новость: здесь это не считается.")
         local r = runs[p:GetInstanceId()]

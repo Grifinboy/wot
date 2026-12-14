@@ -55,12 +55,12 @@ INSERT INTO `creature_template` SELECT * FROM `tmp_ct`;
 DROP TEMPORARY TABLE `tmp_ct`;
 
 -- Модели: Голос Альянса = шар Света (Razaani Light Orb, 17200), Голос Орды = дух предка (Ancestral Spirit, 3824),
--- души: Corrupted Soul Fragment (30233) и Unleashed Soul (14594, увеличенная)
+-- души — огоньки: призрачный огонёк (Wisp Ghost Visual, 1825) и большой древний огонёк (Ancient Wisp, 17607, x2)
 INSERT INTO `creature_template_model` (`CreatureID`, `Idx`, `CreatureDisplayID`, `DisplayScale`, `Probability`, `VerifiedBuild`) VALUES
 (9100001, 0, 17200, 1,   1, 0),
 (9100004, 0, 3824,  1,   1, 0),
-(9100002, 0, 30233, 1,   1, 0),
-(9100003, 0, 14594, 1.6, 1, 0);
+(9100002, 0, 1825,  1,   1, 0),
+(9100003, 0, 17607, 2,   1, 0);
 
 -- Убрать возможные аддоны/ауры, унаследованные по entry (у новых entry их нет, но на случай повторного запуска)
 DELETE FROM `creature_template_addon` WHERE `entry` IN (9100001, 9100002, 9100003, 9100004);
