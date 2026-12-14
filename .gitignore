@@ -2,3 +2,4 @@
 Thumbs.db
 *.log
 *.bak
+/lua/server/server
