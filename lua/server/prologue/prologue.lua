@@ -35,6 +35,7 @@ local C = {
     EMOTE_CAST    = 463,  -- EMOTE_ONESHOT_SPELL_CAST_OMNI: короткий каст (финал ритуала)
 
     GHOST_AURA    = 9036, -- бафф «Призрак»
+    ROOT_AURA     = 42716,-- обездвиживание без визуала (Self Root Forever)
     WISP_DISPLAY  = 10045,-- персонаж — огонёк до перерождения
     REBIRTH_SPELL = 635,  -- Свет небес (ранг 1): вспышка при перерождении
     NPC_ADAL      = 18481,
@@ -135,7 +136,11 @@ end
 
 local function Spawn(player, run, entry, x, y, z, o)
     local c = player:SpawnCreature(entry, x, y, z, o, SUMMON_MANUAL)
-    if not c then return nil end
+    if not c then
+        print("[Chronicles] prologue: не удалось создать существо " .. entry ..
+              " (применён ли sql/world/02_prologue.sql и перезапущен ли worldserver?)")
+        return nil
+    end
     c:SetPhaseMask(C.PHASE, true)
     table.insert(run.spawns, c:GetGUID())
     return c
@@ -179,6 +184,7 @@ local function SpawnCircle(player, run)
     for i = 1, C.CIRCLE_COUNT do
         place(circle.member, po + (2 * math.pi) * i / (C.CIRCLE_COUNT + 1))
     end
+    return #run.spawns
 end
 
 ------------------------------------------------------------------------
@@ -191,14 +197,20 @@ local function BeginScenes(player)
     local run = { spawns = {} }
     runs[guidLow] = run
 
-    -- Персонаж: личная фаза, огонёк, «Призрак», обездвижен
+    -- Сначала круг (в фазе персонажа), потом персонаж и круг уходят в личную фазу
+    if SpawnCircle(player, run) == 0 then
+        runs[guidLow] = nil
+        Sys(player, "Ошибка пролога: круг призыва не создан. GM: примените sql/world/02_prologue.sql и перезапустите worldserver.", "glitch")
+        return
+    end
     player:SetPhaseMask(C.PHASE, true)
+
+    -- Персонаж: огонёк, «Призрак», обездвижен
     player:SetDisplayId(C.WISP_DISPLAY)
     player:AddAura(C.GHOST_AURA, player)
+    player:AddAura(C.ROOT_AURA, player)
     player:SetRooted(true)
-    After(player, 3000, function(p) if Run(p) then p:SetRooted(true) end end)
-
-    SpawnCircle(player, run)
+    After(player, 3000, function(p) if Run(p) then p:AddAura(C.ROOT_AURA, p); p:SetRooted(true) end end)
 
     -- Сцена 1. Темнота
     After(player, 1000,  function(p) Screen(p, "Ты помнишь свет фар.") end)
@@ -231,6 +243,7 @@ local function BeginScenes(player)
     -- Сцена 4. Перенос в Шаттрат
     After(player, 43000, function(p)
         Cleanup(p)
+        p:RemoveAura(C.ROOT_AURA)
         p:SetRooted(false)
         p:SetPhaseMask(C.PHASE_NORMAL, true)
         rebirth[p:GetGUIDLow()] = true
@@ -313,7 +326,12 @@ local function OnMapChange(_, player)
 end
 
 local function OnLogout(_, player)
-    -- Вышел посреди пролога: убрать круг. При следующем входе пролог начнётся заново.
+    -- Вышел посреди пролога: убрать круг и снять эффекты. При следующем входе пролог начнётся заново.
+    if Run(player) then
+        player:RemoveAura(C.ROOT_AURA)
+        player:RemoveAura(C.GHOST_AURA)
+        player:SetPhaseMask(C.PHASE_NORMAL, false)
+    end
     Cleanup(player)
     local guidLow = player:GetGUIDLow()
     pending[guidLow] = nil
