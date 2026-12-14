@@ -55,10 +55,11 @@ SkipCinematics = 2
 
 Скопировать папку `addon/ChroniclesEditor` из репозитория в папку клиента `Interface/AddOns/` (на компьютере, где запускается игра). В игре: `/builder`.
 
-## «Живые» NPC на Claude (по желанию)
+## «Живые» NPC на нейросети (по желанию)
 
-Создать ключ API в консоли Anthropic и записать его на сервере в `~/wot/lua/server/ai/key.txt`:
+Записать ключ на сервере в `~/wot/lua/server/ai/key.txt` (для ChatGPT):
 ```
-key=sk-ant-...
+provider=openai
+key=sk-...
 ```
-Затем `reload ale` и в игре `.ai status`. Подробности: `docs/ai-npc.md`.
+Затем `reload ale` и в игре `.ai status`. Claude и другие настройки: `docs/ai-npc.md`.

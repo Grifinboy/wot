@@ -1,16 +1,21 @@
 --[[
-  Хроники Азерота — «живые» NPC на Claude (Anthropic API).
+  Хроники Азерота — «живые» NPC на нейросети: ChatGPT (OpenAI API) или Claude (Anthropic API).
 
   Игрок пишет в /с рядом с «живым» NPC — NPC отвечает в своей роли (lua/server/ai/personas.lua).
   NPC помнит последние реплики разговора с каждым игроком.
 
-  Ключ API НЕ хранится в репозитории. Положи его в файл lua/server/ai/key.txt (он в .gitignore):
+  Ключ API НЕ хранится в репозитории. Положи его в файл lua/server/ai/key.txt (он в .gitignore).
+  ChatGPT:
+      provider=openai
+      key=sk-...
+      # model=gpt-6-luna   (по умолчанию; можно gpt-6.1-terra и др.)
+  Claude:
+      provider=anthropic
       key=sk-ant-...
-      # необязательно:
       # model=claude-haiku-5-5
       # workspace=wrkspc_...
       # auth=bearer        (ключ в заголовке Authorization вместо x-api-key)
-  или задай переменную окружения ANTHROPIC_API_KEY перед запуском worldserver.
+  Вместо файла можно задать переменную окружения OPENAI_API_KEY или ANTHROPIC_API_KEY.
 
   GM-команды:
       .ai on <роль>      выделенный NPC становится «живым» (роли: .ai list)
@@ -23,11 +28,25 @@ Chronicles = Chronicles or {}
 local Ai = {}
 Chronicles.Ai = Ai
 
+local PROVIDERS = {
+    openai = {
+        URL = "https://api.openai.com/v1/chat/completions",
+        MODEL = "gpt-6-luna",          -- самая экономичная модель OpenAI на конец 2026
+        MAX_TOKENS = 400,              -- с запасом: «рассуждающие» модели тратят часть на размышления
+    },
+    anthropic = {
+        URL = "https://api.anthropic.com/v1/messages",
+        MODEL = "claude-haiku-5-5",
+        MAX_TOKENS = 160,
+    },
+}
+
 local CFG = {
-    URL        = "https://api.anthropic.com/v1/messages",
-    VERSION    = "2026-10-21",     -- заголовок anthropic-version (как в документации API)
-    MODEL      = "claude-haiku-5-5",
-    MAX_TOKENS = 160,
+    PROVIDER   = "openai",         -- по умолчанию ChatGPT; provider=anthropic в key.txt — Claude
+    URL        = PROVIDERS.openai.URL,
+    VERSION    = "2026-10-21",     -- заголовок anthropic-version (только для Claude)
+    MODEL      = PROVIDERS.openai.MODEL,
+    MAX_TOKENS = PROVIDERS.openai.MAX_TOKENS,
     RANGE      = 15,               -- ярдов: кого из «живых» NPC слышит игрок
     COOLDOWN   = 4,                -- секунд между вопросами одного игрока
     PENDING_TTL = 15,              -- секунд: если ответа нет, разрешить новый вопрос
@@ -52,20 +71,32 @@ local pending = {}    -- [convKey] = os.time()
 ------------------------------------------------------------------------
 -- Ключ и настройки
 ------------------------------------------------------------------------
+local function SetProvider(name)
+    local pr = PROVIDERS[name]
+    if not pr then return end
+    CFG.PROVIDER, CFG.URL, CFG.MODEL, CFG.MAX_TOKENS = name, pr.URL, pr.MODEL, pr.MAX_TOKENS
+end
+
 local function LoadConfig()
-    key, workspace = os.getenv("ANTHROPIC_API_KEY"), nil
+    key, workspace = nil, nil
+    local model
     local f = io.open(DIR .. "/key.txt", "r")
     if f then
         for line in f:lines() do
             local k, v = line:match("^%s*([%w_]+)%s*=%s*(%S+)%s*$")
-            if k == "key" then key = v
-            elseif k == "model" then CFG.MODEL = v
+            if k == "provider" then SetProvider(v)
+            elseif k == "key" then key = v
+            elseif k == "model" then model = v
             elseif k == "workspace" then workspace = v
             elseif k == "version" then CFG.VERSION = v
             elseif k == "auth" then authBearer = (v == "bearer") end
         end
         f:close()
     end
+    if not key or key == "" then
+        key = os.getenv(CFG.PROVIDER == "openai" and "OPENAI_API_KEY" or "ANTHROPIC_API_KEY")
+    end
+    if model then CFG.MODEL = model end
     return key ~= nil and key ~= ""
 end
 
@@ -116,6 +147,11 @@ end
 local function BuildBody(persona, history)
     local system = (Chronicles.AiPersonas.WORLD or "") .. "\n" .. persona.prompt
     local messages = {}
+    if CFG.PROVIDER == "openai" then
+        messages[1] = { role = "system", content = system }
+        for _, m in ipairs(history) do table.insert(messages, { role = m.role, content = m.content }) end
+        return Chronicles.Json.encode({ model = CFG.MODEL, max_completion_tokens = CFG.MAX_TOKENS, messages = messages })
+    end
     for i, m in ipairs(history) do messages[i] = { role = m.role, content = m.content } end
     local body = { model = CFG.MODEL, max_tokens = CFG.MAX_TOKENS, messages = messages }
     if systemInline then
@@ -127,7 +163,8 @@ local function BuildBody(persona, history)
 end
 
 local function Headers()
-    -- По умолчанию ключ в x-api-key (поддерживается всеми ключами); auth=bearer в key.txt — Authorization: Bearer
+    if CFG.PROVIDER == "openai" then return { ["Authorization"] = "Bearer " .. key } end
+    -- Claude: по умолчанию ключ в x-api-key (поддерживается всеми ключами); auth=bearer в key.txt — Authorization: Bearer
     local h = { ["anthropic-version"] = CFG.VERSION }
     if authBearer then h["Authorization"] = "Bearer " .. key else h["x-api-key"] = key end
     if workspace then h["anthropic-workspace-id"] = workspace end
@@ -136,8 +173,14 @@ end
 
 local function ExtractText(data)
     local parts = {}
-    for _, block in ipairs((data and data.content) or {}) do
-        if block.type == "text" and block.text then table.insert(parts, block.text) end
+    if CFG.PROVIDER == "openai" then
+        local choice = data and data.choices and data.choices[1]
+        local content = choice and choice.message and choice.message.content
+        if type(content) == "string" then table.insert(parts, content) end
+    else
+        for _, block in ipairs((data and data.content) or {}) do
+            if block.type == "text" and block.text then table.insert(parts, block.text) end
+        end
     end
     local text = table.concat(parts, " "):gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
     return text
@@ -160,7 +203,7 @@ local function OnResponse(npcLow, playerLow, convKey, retried)
             local err = tostring(body):sub(1, 300)
             print("[Chronicles] ИИ: ошибка API " .. tostring(status) .. ": " .. err)
             -- Если API не принимает поле system — повторить с ролью внутри первой реплики
-            if status == 400 and not retried and not systemInline and err:find("system") then
+            if CFG.PROVIDER == "anthropic" and status == 400 and not retried and not systemInline and err:find("system") then
                 systemInline = true
                 return Request(player, c, retried and true or "retry")
             end
@@ -197,7 +240,7 @@ end
 
 function Ai.Ask(player, c, text)
     if not key and not LoadConfig() then
-        if player:GetGMRank() > 0 then Notify(player, "Нет ключа API: положи его в lua/server/ai/key.txt (key=...) и сделай reload ale.") end
+        if player:GetGMRank() > 0 then Notify(player, "Нет ключа API: положи его в lua/server/ai/key.txt (provider=openai, key=...) и сделай reload ale.") end
         return false
     end
     local npcLow, playerLow = c:GetGUIDLow(), player:GetGUIDLow()
@@ -288,8 +331,8 @@ local function OnCommand(_, player, command)
         if not Ai.Ask(player, c, text) then Notify(player, "Подожди немного: NPC ещё думает или ключ не задан.") end
     else -- status
         local ok = LoadConfig()
-        Notify(player, "Ключ: " .. (ok and "загружен" or "НЕТ (lua/server/ai/key.txt)") .. ", модель " .. CFG.MODEL ..
-            ", версия API " .. CFG.VERSION .. ", роль в запросе: " .. (systemInline and "внутри реплики" or "поле system"))
+        Notify(player, "Провайдер: " .. CFG.PROVIDER .. ", ключ: " .. (ok and "загружен" or "НЕТ (lua/server/ai/key.txt)") ..
+            ", модель " .. CFG.MODEL)
     end
     return false
 end
@@ -297,4 +340,4 @@ end
 LoadConfig()
 RegisterPlayerEvent(EV_CHAT, OnChat)
 RegisterPlayerEvent(EV_COMMAND, OnCommand)
-print("[Chronicles] npc_ai.lua loaded, ключ " .. (key and "загружен" or "не найден") .. ", модель " .. CFG.MODEL)
+print("[Chronicles] npc_ai.lua loaded: " .. CFG.PROVIDER .. ", ключ " .. (key and "загружен" or "не найден") .. ", модель " .. CFG.MODEL)

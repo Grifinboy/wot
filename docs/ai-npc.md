@@ -1,6 +1,6 @@
-# «Живые» NPC на Claude
+# «Живые» NPC на нейросети (ChatGPT или Claude)
 
-Игрок пишет в `/с` рядом с «живым» NPC — NPC отвечает в своей роли через Claude (Anthropic API).
+Игрок пишет в `/с` рядом с «живым» NPC — NPC отвечает в своей роли через ChatGPT (OpenAI API, по умолчанию) или Claude (Anthropic API).
 Работает на сервере через `HttpRequest` из mod-ale: ни ботов, ни аддонов игрокам не нужно.
 
 ## Файлы
@@ -10,16 +10,24 @@
 - `lua/server/ai/key.txt` — ключ API (в `.gitignore`, в репозиторий не попадает).
 
 ## Ключ
-Ключ создаётся в консоли Anthropic (platform.claude.com → API Keys). Оплата — за использование.
-Файл на сервере `~/wot/lua/server/ai/key.txt`:
+Файл на сервере `~/wot/lua/server/ai/key.txt` (в `.gitignore`).
+
+ChatGPT (по умолчанию). Ключ — на platform.openai.com → API keys, оплата за использование:
 ```
+provider=openai
+key=sk-...
+# model=gpt-6-luna      (по умолчанию, самая экономичная; можно gpt-6.1-terra)
+```
+
+Claude. Ключ — на platform.claude.com → API Keys:
+```
+provider=anthropic
 key=sk-ant-...
-# необязательно:
 # model=claude-haiku-5-5
 # workspace=wrkspc_...
 # auth=bearer
 ```
-Или переменная окружения `ANTHROPIC_API_KEY` перед запуском worldserver.
+Вместо файла можно задать переменную окружения `OPENAI_API_KEY` / `ANTHROPIC_API_KEY`.
 
 ## Команды (GM)
 | Команда | Что делает |
@@ -33,7 +41,7 @@ key=sk-ant-...
 В прологе наставница «живая» автоматически: с ней можно говорить в `/с`, пока идёт ритуал.
 
 ## Настройки (начало `npc_ai.lua`)
-`MODEL` (по умолчанию `claude-haiku-5-5` — быстрая), `MAX_TOKENS`, `RANGE` (дальность, ярды), `COOLDOWN` (секунд между вопросами игрока), `HISTORY` (сколько реплик помнить), `SPEECH` (`player` — белым, `npc` — речь NPC).
+`PROVIDER` и `MODEL` (по умолчанию ChatGPT `gpt-6-luna`; для Claude — `claude-haiku-5-5`), `MAX_TOKENS`, `RANGE` (дальность, ярды), `COOLDOWN` (секунд между вопросами игрока), `HISTORY` (сколько реплик помнить), `SPEECH` (`player` — белым, `npc` — речь NPC).
 
 ## Ограничения
 - mod-ale ждёт ответ API не дольше 5 секунд: поэтому быстрая модель и короткие ответы (1–2 предложения).
