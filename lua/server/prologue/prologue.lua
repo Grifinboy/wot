@@ -31,6 +31,10 @@ local C = {
     REBIRTH_SPELL = 635,  -- Свет небес (ранг 1): визуальная вспышка при перерождении
 
     SOULS_COUNT = 3,
+    -- Здоровье задаётся скриптом при появлении: менять можно без перезапуска (reload ale)
+    HP_SOUL = 30,
+    HP_BOSS = 90,
+    BOSS_SPELL_EVERY = 10000, -- мс между Стрелами Тьмы
     WISP_DISPLAY = 10045, -- персонаж в прологе — огонёк (как душа ночного эльфа после смерти)
 }
 
@@ -129,7 +133,10 @@ end
 
 local function Spawn(player, run, entry, x, y, z, o)
     local c = player:SpawnCreature(entry, x, y, z, o, SUMMON_CORPSE_TIMED, 15000)
-    if c then table.insert(run.spawns, c:GetGUID()) end
+    if not c then return nil end
+    table.insert(run.spawns, c:GetGUID())
+    local hp = (entry == C.NPC_SOUL and C.HP_SOUL) or (entry == C.NPC_BOSS and C.HP_BOSS) or nil
+    if hp then c:SetMaxHealth(hp); c:SetHealth(hp) end
     return c
 end
 
@@ -218,13 +225,13 @@ StartBoss = function(player)
     run.bossGuid = boss:GetGUID()
     boss:SendUnitYell("Ты… тёплый. Отдай мне это тепло!", LANG_UNIVERSAL)
     boss:AttackStart(player)
-    -- Простая механика: каждые 7 секунд мгновенная Стрела Тьмы по цели
+    -- Простая механика: раз в BOSS_SPELL_EVERY мгновенная Стрела Тьмы по цели
     boss:RegisterEvent(function(_, _, _, b)
         if b and b:IsAlive() and b:IsInCombat() then
             local victim = b:GetVictim()
             if victim then b:CastSpell(victim, C.BOSS_SPELL, true) end
         end
-    end, 7000, 0)
+    end, C.BOSS_SPELL_EVERY, 0)
 end
 
 FinishPrologue = function(player)

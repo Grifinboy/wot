@@ -42,7 +42,7 @@ DELETE FROM `tmp_ct`;
 INSERT INTO `tmp_ct` SELECT * FROM `creature_template` WHERE `entry` = 1531;
 UPDATE `tmp_ct` SET `entry` = 9100002, `name` = 'Бесформенная душа', `subname` = '', `AIName` = '', `ScriptName` = '',
   `minlevel` = 1, `maxlevel` = 1, `faction` = 14, `rank` = 0, `lootid` = 0, `mingold` = 0, `maxgold` = 0,
-  `HealthModifier` = 1, `DamageModifier` = 0.5, `VerifiedBuild` = 0;
+  `HealthModifier` = 0.6, `DamageModifier` = 0.4, `VerifiedBuild` = 0;
 INSERT INTO `creature_template` SELECT * FROM `tmp_ct`;
 DELETE FROM `tmp_ct`;
 
@@ -50,7 +50,7 @@ DELETE FROM `tmp_ct`;
 INSERT INTO `tmp_ct` SELECT * FROM `creature_template` WHERE `entry` = 1531;
 UPDATE `tmp_ct` SET `entry` = 9100003, `name` = 'Расколотая душа', `subname` = 'Испытание', `AIName` = '', `ScriptName` = '',
   `minlevel` = 2, `maxlevel` = 2, `faction` = 14, `rank` = 0, `lootid` = 0, `mingold` = 0, `maxgold` = 0,
-  `HealthModifier` = 4, `DamageModifier` = 0.8, `VerifiedBuild` = 0;
+  `HealthModifier` = 1.6, `DamageModifier` = 0.5, `VerifiedBuild` = 0;
 INSERT INTO `creature_template` SELECT * FROM `tmp_ct`;
 DROP TEMPORARY TABLE `tmp_ct`;
 
