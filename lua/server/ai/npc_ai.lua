@@ -52,6 +52,8 @@ local CFG = {
     PENDING_TTL = 15,              -- секунд: если ответа нет, разрешить новый вопрос
     HISTORY    = 10,               -- сколько последних реплик помнить (вопросы + ответы)
     CHUNK      = 230,              -- байт в одной строке чата (лимит клиента ~255)
+    LEASH      = 60,
+    FOLLOW_TTL = 30,
     SPEECH     = "player",         -- "player" — белым, как /с; "npc" — обычная речь NPC
 }
 Ai.CFG = CFG
@@ -125,7 +127,7 @@ local function Chunks(text)
     return out
 end
 
-local function Speak(c, name, text)
+local function Speak(c, name, text, animate)
     local Scenes = Chronicles.Scenes
     local lines = Chunks(text)
     for i, line in ipairs(lines) do
@@ -138,14 +140,126 @@ local function Speak(c, name, text)
         end
         if i == 1 then say(c) else c:RegisterEvent(function(_, _, _, cr) if cr then say(cr) end end, (i - 1) * 2500, 1) end
     end
-    c:PerformEmote(1) -- EMOTE_ONESHOT_TALK
+    if animate ~= false then c:PerformEmote(1) end -- EMOTE_ONESHOT_TALK
+end
+
+-- AI actions: only server-owned targets and whitelisted operations.
+local EMOTES = { bow=2, wave=3, cheer=4, laugh=11, kneel=16, point=25, salute=66, dance=94 }
+local function Position(o)
+    return {x=o:GetX(), y=o:GetY(), z=o:GetZ()}
+end
+local function Dist(p,o)
+    local x,y,z=p.x-o:GetX(),p.y-o:GetY(),p.z-o:GetZ()
+    return math.sqrt(x*x+y*y+z*z)
+end
+local function SameWorld(a,b)
+    if a:GetMapId() ~= b:GetMapId() or a:GetInstanceId() ~= b:GetInstanceId() then return false end
+    local x,y=a:GetPhaseMask(),b:GetPhaseMask()
+    while x>0 and y>0 do
+        if x%2==1 and y%2==1 then return true end
+        x,y=math.floor(x/2),math.floor(y/2)
+    end
+    return false
+end
+local function Stop(c,e)
+    e.motion=nil
+    if not c:IsInCombat() then
+        c:MoveClear(false)
+        c:MoveStop()
+        c:MoveIdle()
+    end
+end
+local function Act(c,p,e,a)
+    if type(a)~="table" or not c:IsAlive() or c:IsInCombat() or not p:IsAlive()
+        or not SameWorld(c,p) or c:GetDistance(p)>CFG.RANGE then return false end
+    local k=a.type
+    if k=="face_player" then c:SetFacingToObject(p); return true end
+    if k=="emote" and type(a.value)=="string" and EMOTES[a.value] then
+        c:PerformEmote(EMOTES[a.value]); return true
+    end
+    if e.motion and e.motion.owner~=p:GetGUIDLow() and p:GetGMRank()<1 then return false end
+    if k=="stop" then Stop(c,e); return true end
+    if c:IsRooted() then return false end
+    local point
+    if k=="return_home" then point=e.anchor
+    elseif k=="move_to" and type(a.target)=="string" then point=e.points[a.target]; if not point then return false end
+    elseif k=="approach_player" or k=="follow_player" then
+        if Dist(e.anchor,p)>CFG.LEASH then return false end
+        if k=="approach_player" then
+            point=Position(p)
+            local x,y=c:GetX()-point.x,c:GetY()-point.y
+            local d=math.sqrt(x*x+y*y)
+            if d<3 then Stop(c,e); c:SetFacingToObject(p); return true end
+            point.x,point.y=point.x+x/d*2.5,point.y+y/d*2.5
+        end
+    else return false end
+    Stop(c,e)
+    local m={owner=p:GetGUIDLow(),deadline=os.time()+CFG.FOLLOW_TTL,kind=k}
+    e.motion=m
+    if k=="follow_player" then c:MoveFollow(p,3,math.pi)
+    else c:MoveTo(1,point.x,point.y,point.z,true) end
+    local function Check(_,_,_,cr)
+        if not cr or npcs[cr:GetGUIDLow()]~=e or e.motion~=m then return end
+        if not cr:IsAlive() or cr:IsInCombat() then e.motion=nil; return end
+        local target=GetPlayerByGUID(GetPlayerGUID(m.owner))
+        if os.time()>=m.deadline or not target or not target:IsAlive()
+            or not SameWorld(cr,target) or Dist(e.anchor,cr)>CFG.LEASH
+            or (k=="follow_player" and Dist(e.anchor,target)>CFG.LEASH) then
+            Stop(cr,e); return
+        end
+        if point and Dist(point,cr)<1.5 then e.motion=nil; return end
+        cr:RegisterEvent(Check,1000,1)
+    end
+    c:RegisterEvent(Check,1000,1)
+    return true
+end
+local function ActionPrompt(c,p,e)
+    local ids={}
+    for id in pairs(e.points) do ids[#ids+1]=id end
+    table.sort(ids)
+    return "\nФормат ответа строго JSON без markdown: {\"speech\":\"реплика NPC\",\"actions\":[]}. "
+        .."speech — короткая реплика или пустая строка; actions — до трех объектов. "
+        .."Разрешены {\"type\":\"face_player\"}, follow_player, approach_player, stop, return_home, "
+        .."move_to с target (ID точки), emote с value (bow, wave, cheer, laugh, kneel, point, salute, dance). "
+        .."Не более одного движения за ответ. Не выдумывай точки или координаты. "
+        .."Сопровождение до 30 секунд в радиусе 60 ярдов от исходного места. "
+        .."NPC: "..c:GetName().."; игрок: "..p:GetName().."; дистанция: "..math.floor(c:GetDistance(p))
+        .."; точки: "..(#ids>0 and table.concat(ids,", ") or "нет")
+        .."; движение: "..(e.motion and e.motion.kind or "нет").."."
+end
+local function Decision(text)
+    local ok,data=pcall(Chronicles.Json.decode,text)
+    if ok and type(data)=="table" and type(data.speech)=="string" then
+        return data.speech,type(data.actions)=="table" and data.actions or {}
+    end
+    if text:match("^%s*[%{%[]") or text:sub(1,3)==string.char(96,96,96) then return nil,{} end
+    return text,{}
+end
+local function RunActions(c,p,e,actions)
+    local moved,animated=false,false
+    for i=1,math.min(#actions,3) do
+        local a=actions[i]
+        if type(a)=="table" then
+            local movement=a.type=="follow_player" or a.type=="approach_player" or a.type=="stop"
+                or a.type=="return_home" or a.type=="move_to"
+            if (not movement or not moved) and (a.type~="emote" or not animated) then
+                local ok,done=pcall(Act,c,p,e,a)
+                if ok and done then
+                    if movement then moved=true end
+                    if a.type=="emote" then animated=true end
+                elseif not ok then print("[Chronicles] AI action: "..tostring(done))
+                elseif p:GetGMRank()>0 then Notify(p,"Действие отклонено: "..tostring(a.type)) end
+            end
+        end
+    end
+    return animated
 end
 
 ------------------------------------------------------------------------
 -- Запрос к API
 ------------------------------------------------------------------------
-local function BuildBody(persona, history)
-    local system = (Chronicles.AiPersonas.WORLD or "") .. "\n" .. persona.prompt
+local function BuildBody(persona, history, context)
+    local system = (Chronicles.AiPersonas.WORLD or "") .. "\n" .. persona.prompt .. context
     local messages = {}
     if CFG.PROVIDER == "openai" then
         messages[1] = { role = "system", content = system }
@@ -188,16 +302,18 @@ end
 
 local Request -- объявлена ниже
 
-local function OnResponse(npcLow, playerLow, convKey, retried)
+local function OnResponse(npcLow, playerLow, convKey, retried, request, expectedEntry)
     return function(status, body)
+        if pending[convKey] ~= request then return end
         pending[convKey] = nil
         local player = GetPlayerByGUID(GetPlayerGUID(playerLow))
         if not player then return end
         local entry = npcs[npcLow]
+        if entry ~= expectedEntry or request.provider ~= CFG.PROVIDER then return end
         local c = entry and player:GetMap():GetWorldObject(entry.guid)
         if not c then return end
         c = c:ToCreature()
-        local persona = Persona(entry.persona)
+        if not c or not SameWorld(c, player) or c:GetDistance(player)>CFG.RANGE then return end
 
         if status ~= 200 then
             local err = tostring(body):sub(1, 300)
@@ -223,7 +339,13 @@ local function OnResponse(npcLow, playerLow, convKey, retried)
             while #conv > CFG.HISTORY do table.remove(conv, 1) end
             while conv[1] and conv[1].role ~= "user" do table.remove(conv, 1) end -- история начинается с вопроса
         end
-        Speak(c, persona and persona.name or c:GetName(), text)
+        local speech, actions = Decision(text)
+        if speech == nil then
+            if player:GetGMRank()>0 then Notify(player,"Некорректный ответ AI.") end
+            return
+        end
+        local animated=RunActions(c,player,entry,actions)
+        if speech~="" then Speak(c,c:GetName(),speech,not animated) end
     end
 end
 
@@ -233,9 +355,10 @@ Request = function(player, c, retry)
     local persona = entry and Persona(entry.persona)
     if not persona then return end
     local convKey = npcLow .. ":" .. playerLow
-    pending[convKey] = os.time()
-    HttpRequest("POST", CFG.URL, BuildBody(persona, convs[convKey]), "application/json", Headers(),
-        OnResponse(npcLow, playerLow, convKey, retry))
+    local request={time=os.time(),provider=CFG.PROVIDER}
+    pending[convKey]=request
+    HttpRequest("POST", CFG.URL, BuildBody(persona, convs[convKey], ActionPrompt(c,player,entry)), "application/json", Headers(),
+        OnResponse(npcLow, playerLow, convKey, retry, request, entry))
 end
 
 function Ai.Ask(player, c, text)
@@ -246,7 +369,8 @@ function Ai.Ask(player, c, text)
     local npcLow, playerLow = c:GetGUIDLow(), player:GetGUIDLow()
     local convKey = npcLow .. ":" .. playerLow
     local now = os.time()
-    if pending[convKey] and now - pending[convKey] < CFG.PENDING_TTL then return false end
+    if not SameWorld(c,player) or c:GetDistance(player)>CFG.RANGE then return false end
+    if pending[convKey] and now - pending[convKey].time < CFG.PENDING_TTL then return false end
     if lastAsk[playerLow] and now - lastAsk[playerLow] < CFG.COOLDOWN then return false end
     lastAsk[playerLow] = now
 
@@ -264,11 +388,15 @@ end
 ------------------------------------------------------------------------
 function Ai.Enable(c, personaId)
     if not Persona(personaId) then return false end
-    npcs[c:GetGUIDLow()] = { guid = c:GetGUID(), persona = personaId }
+    local old=npcs[c:GetGUIDLow()]
+    if old and old.motion then Stop(c,old) end
+    npcs[c:GetGUIDLow()] = { guid = c:GetGUID(), persona = personaId, anchor=Position(c), points={} }
     return true
 end
 
 function Ai.Disable(c)
+    local e=npcs[c:GetGUIDLow()]
+    if e and e.motion then Stop(c,e) end
     npcs[c:GetGUIDLow()] = nil
 end
 
@@ -277,7 +405,7 @@ local function NearestLiving(player)
     local map = player:GetMap()
     for low, entry in pairs(npcs) do
         local obj = map:GetWorldObject(entry.guid)
-        if obj then
+        if obj and SameWorld(obj,player) then
             local d = player:GetDistance(obj)
             if d <= CFG.RANGE and (not bestD or d < bestD) then best, bestD = obj:ToCreature(), d end
         end
@@ -324,6 +452,25 @@ local function OnCommand(_, player, command)
         local n = 0
         for _ in pairs(npcs) do n = n + 1 end
         Notify(player, "«Живых» NPC сейчас: " .. n)
+    elseif sub == "action" or sub == "mark" or sub == "points" then
+        local e=c and npcs[c:GetGUIDLow()]
+        if not e then Notify(player,"Выдели живого NPC (.ai on villager)."); return false end
+        if sub=="mark" then
+            local id=words[3]
+            if not id or #id>32 or not id:match("^[a-z][a-z0-9_]*$") then Notify(player,"Пример: .ai mark gate"); return false end
+            if not SameWorld(c,player) or Dist(e.anchor,player)>CFG.LEASH then Notify(player,"Точка вне зоны NPC."); return false end
+            local n=0; for _ in pairs(e.points) do n=n+1 end
+            if n>=20 and not e.points[id] then Notify(player,"Максимум 20 точек."); return false end
+            e.points[id]=Position(player)
+            Notify(player,"Точка сохранена в памяти: "..id)
+        elseif sub=="points" then
+            local ids={}; for id in pairs(e.points) do ids[#ids+1]=id end; table.sort(ids)
+            Notify(player,"Точки: "..(#ids>0 and table.concat(ids,", ") or "нет"))
+        else
+            local ok,done=pcall(Act,c,player,e,{type=words[3],value=words[4],target=words[4]})
+            Notify(player,ok and done and "Действие принято." or "Действие отклонено.")
+            if not ok then print("[Chronicles] AI action: "..tostring(done)) end
+        end
     elseif sub == "ask" then
         if not c or not npcs[c:GetGUIDLow()] then Notify(player, "Выдели «живого» NPC (.ai on <роль>).") return false end
         local text = table.concat(words, " ", 3)
