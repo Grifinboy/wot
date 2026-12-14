@@ -26,6 +26,7 @@
       .ai ask <текст>    спросить выделенного «живого» NPC (без /с)
       .ai status         ключ, модель, состояние
       .ai life on|off|status  автономная жизнь выбранного NPC
+      .ai life free|local     свободная жизнь / территориальный режим
       .ai mark <id>      точка прогулок на позиции GM
       .ai points         список точек
 ]]
@@ -60,7 +61,8 @@ local CFG = {
     LEASH      = 60,
     FOLLOW_TTL = 30,
     LIFE_TICK = 3000,              -- миллисекунды между локальными решениями
-    LIFE_WANDER = 8,               -- прогулка без заданных точек
+    LIFE_WANDER = 8,
+    FREE_STEP = 25,                -- one navigation step, not a territory limit               -- прогулка без заданных точек
     LIFE_GREETING = 90,            -- секунд между приветствиями одного NPC
     LIFE_CHAT_PAUSE = 25,          -- пауза прогулок после общения
     SPEECH     = "player",         -- "player" — белым, как /с; "npc" — обычная речь NPC
@@ -189,6 +191,24 @@ local GREETINGS = {
     questgiver = "Добро пожаловать, призванный.",
     villager = "Добрый день, путник."
 }
+-- Choose a short, ground-level step from current position, not spawn/home.
+-- Terrain height is not a complete navigation mesh; core still generates the path.
+local function FreePoint(c)
+    local map=c:GetMap()
+    for attempt=1,6 do
+        local a=math.random()*math.pi*2
+        local r=math.random(10,CFG.FREE_STEP)
+        local x,y=c:GetX()+math.cos(a)*r,c:GetY()+math.sin(a)*r
+        local ok,z=pcall(function() return map:GetHeight(x,y) end)
+        if ok and type(z)=="number" and z==z and math.abs(z-c:GetZ())<=4 then
+            return {x=x,y=y,z=z}
+        end
+    end
+    return nil
+end
+local function TravelDeadline(c,point)
+    return os.time()+math.max(30,math.min(600,math.ceil(Dist(point,c)/1.5)+20))
+end
 local function PauseLife(c,e,seconds)
     local life=e.life
     if not life then return end
@@ -206,7 +226,7 @@ local function LifeTick(c,e,life)
 
     if life.travel then
         local travel=life.travel
-        if Dist(e.anchor,c)>CFG.LEASH or now>=travel.deadline
+        if (not e.free and life.state~="returning" and Dist(e.anchor,c)>CFG.LEASH) or now>=travel.deadline
             or (travel.point and Dist(travel.point,c)<1.5) then
             Stop(c,e)
             life.state="rest"
@@ -234,7 +254,7 @@ local function LifeTick(c,e,life)
         return
     end
     if now<(life.nextAt or 0) then return end
-    if Dist(e.anchor,c)>CFG.LEASH then
+    if not e.free and Dist(e.anchor,c)>CFG.LEASH then
         -- Возврат по навигации, а не телепорт.
         c:MoveTo(1,e.anchor.x,e.anchor.y,e.anchor.z,true)
         life.travel={point=e.anchor,deadline=now+30}
@@ -243,7 +263,7 @@ local function LifeTick(c,e,life)
     end
     local ids={}
     for id,p in pairs(e.points) do
-        if Dist(p,c)>2 then ids[#ids+1]=id end
+        if Dist(p,c)>2 and (not e.free or Dist(p,c)<=100) then ids[#ids+1]=id end
     end
     table.sort(ids)
     -- Каждый третий цикл — отдых/жест вместо очередного перемещения.
@@ -259,8 +279,17 @@ local function LifeTick(c,e,life)
         local id=ids[math.random(1,#ids)]
         local p=e.points[id]
         c:MoveTo(1,p.x,p.y,p.z,true)
-        life.travel={point=p,deadline=now+30}
+        life.travel={point=p,deadline=e.free and TravelDeadline(c,p) or now+30}
         life.state="walking:"..id
+    elseif e.free then
+        local p=FreePoint(c)
+        if p then
+            c:MoveTo(1,p.x,p.y,p.z,true)
+            life.travel={point=p,deadline=TravelDeadline(c,p)}
+            life.state="exploring"
+        else
+            life.state="rest"; life.nextAt=now+8
+        end
     elseif Dist(e.anchor,c)>CFG.LIFE_WANDER+2 then
         c:MoveTo(1,e.anchor.x,e.anchor.y,e.anchor.z,true)
         life.travel={point=e.anchor,deadline=now+20}
@@ -313,7 +342,7 @@ local function Act(c,p,e,a)
     if k=="return_home" then point=e.anchor
     elseif k=="move_to" and type(a.target)=="string" then point=e.points[a.target]; if not point then return false end
     elseif k=="approach_player" or k=="follow_player" then
-        if Dist(e.anchor,p)>CFG.LEASH then return false end
+        if not e.free and Dist(e.anchor,p)>CFG.LEASH then return false end
         if k=="approach_player" then
             point=Position(p)
             local x,y=c:GetX()-point.x,c:GetY()-point.y
@@ -324,7 +353,11 @@ local function Act(c,p,e,a)
     else return false end
     PauseLife(c,e,CFG.LIFE_CHAT_PAUSE)
     Stop(c,e)
-    local m={owner=p:GetGUIDLow(),deadline=os.time()+CFG.FOLLOW_TTL,kind=k}
+    local deadline=os.time()+CFG.FOLLOW_TTL
+    if e.free then
+        if k=="follow_player" then deadline=nil else deadline=TravelDeadline(c,point) end
+    end
+    local m={owner=p:GetGUIDLow(),deadline=deadline,kind=k}
     e.motion=m
     if k=="follow_player" then c:MoveFollow(p,3,math.pi)
     else c:MoveTo(1,point.x,point.y,point.z,true) end
@@ -332,9 +365,10 @@ local function Act(c,p,e,a)
         if not cr or npcs[cr:GetGUIDLow()]~=e or e.motion~=m then return end
         if not cr:IsAlive() or cr:IsInCombat() then e.motion=nil; return end
         local target=GetPlayerByGUID(GetPlayerGUID(m.owner))
-        if os.time()>=m.deadline or not target or not target:IsAlive()
-            or not SameWorld(cr,target) or Dist(e.anchor,cr)>CFG.LEASH
-            or (k=="follow_player" and Dist(e.anchor,target)>CFG.LEASH) then
+        if (m.deadline and os.time()>=m.deadline)
+            or (k=="follow_player" and (not target or not target:IsAlive() or not SameWorld(cr,target)))
+            or (not e.free and k~="return_home" and Dist(e.anchor,cr)>CFG.LEASH)
+            or (not e.free and k=="follow_player" and Dist(e.anchor,target)>CFG.LEASH) then
             Stop(cr,e); return
         end
         if point and Dist(point,cr)<1.5 then e.motion=nil; return end
@@ -352,7 +386,7 @@ local function ActionPrompt(c,p,e)
         .."Разрешены {\"type\":\"face_player\"}, follow_player, approach_player, stop, return_home, "
         .."move_to с target (ID точки), emote с value (bow, wave, cheer, laugh, kneel, point, salute, dance). "
         .."Не более одного движения за ответ. Не выдумывай точки или координаты. "
-        .."Сопровождение до 30 секунд в радиусе 60 ярдов от исходного места. "
+        ..(e.free and "Свободное перемещение по текущей карте, сопровождение без лимита времени до остановки. " or "Сопровождение до 30 секунд в радиусе 60 ярдов от исходного места. ")
         .."NPC: "..c:GetName().."; игрок: "..p:GetName().."; дистанция: "..math.floor(c:GetDistance(p))
         .."; точки: "..(#ids>0 and table.concat(ids,", ") or "нет")
         .."; движение: "..(e.motion and e.motion.kind or "нет")
@@ -472,7 +506,7 @@ local function UnitInfo(u,isPlayer)
 end
 function Perception.Snapshot(c,p,e)
     local t={self=UnitInfo(c,false),speaker=UnitInfo(p,true),
-        map_id=c:GetMapId(),zone_id=c:GetZoneId(),area_id=c:GetAreaId(),
+        map_id=c:GetMapId(),zone_id=c:GetZoneId(),area_id=c:GetAreaId(),movement_mode=e.free and "free" or "local",
         server_hour=tonumber(os.date("%H")),life=e.life and e.life.state or "disabled",
         nearby_players=0,nearby_creatures=0,nearby_hostiles=0,nearby_combat=0,
         previous_exchanges=e.exchanges[p:GetGUIDLow()] or 0}
@@ -786,16 +820,26 @@ local function OnCommand(_, player, command)
             Notify(player,EnableLife(c,e) and "Автономная жизнь включена." or "Не удалось запустить таймер.")
         elseif mode=="off" then
             DisableLife(c,e); Notify(player,"Автономная жизнь выключена.")
+        elseif mode=="free" or mode=="local" then
+            if c:IsInCombat() then Notify(player,"Сначала дождись окончания боя."); return false end
+            Stop(c,e)
+            e.free=mode=="free"
+            if not e.free then
+                e.anchor=Position(c)
+                for id,p in pairs(e.points) do if Dist(p,c)>CFG.LEASH then e.points[id]=nil end end
+            end
+            local enabled=EnableLife(c,e)
+            Notify(player,enabled and ("Жизнь: "..mode) or "Не удалось запустить таймер.")
         elseif mode=="status" then
-            Notify(player,"Жизнь: "..(e.life and e.life.state or "выключена"))
-        else Notify(player,".ai life on|off|status") end
+            Notify(player,"Режим: "..(e.free and "free" or "local").."; жизнь: "..(e.life and e.life.state or "выключена"))
+        else Notify(player,".ai life on|off|status|free|local") end
     elseif sub == "action" or sub == "mark" or sub == "points" then
         local e=c and npcs[c:GetGUIDLow()]
         if not e then Notify(player,"Выдели живого NPC (.ai on villager)."); return false end
         if sub=="mark" then
             local id=words[3]
             if not id or #id>32 or not id:match("^[a-z][a-z0-9_]*$") then Notify(player,"Пример: .ai mark gate"); return false end
-            if not SameWorld(c,player) or Dist(e.anchor,player)>CFG.LEASH then Notify(player,"Точка вне зоны NPC."); return false end
+            if not SameWorld(c,player) or (not e.free and Dist(e.anchor,player)>CFG.LEASH) then Notify(player,"Точка вне зоны NPC."); return false end
             local n=0; for _ in pairs(e.points) do n=n+1 end
             if n>=20 and not e.points[id] then Notify(player,"Максимум 20 точек."); return false end
             e.points[id]=Position(player)
