@@ -22,8 +22,8 @@ WHERE t.`map_id` = 632 AND t.`difficulty` = 0;
 
 -- 4. Существа пролога (диапазон id Хроник: 9100000+)
 --    Создаются копированием существующих шаблонов, чтобы не зависеть от порядка столбцов.
-DELETE FROM `creature_template`       WHERE `entry` IN (9100001, 9100002, 9100003, 9100004);
-DELETE FROM `creature_template_model` WHERE `CreatureID` IN (9100001, 9100002, 9100003, 9100004);
+DELETE FROM `creature_template`       WHERE `entry` IN (9100001, 9100002, 9100003, 9100004, 9100005, 9100006);
+DELETE FROM `creature_template_model` WHERE `CreatureID` IN (9100001, 9100002, 9100003, 9100004, 9100005, 9100006);
 
 DROP TEMPORARY TABLE IF EXISTS `tmp_ct`;
 CREATE TEMPORARY TABLE `tmp_ct` LIKE `creature_template`;
@@ -52,6 +52,17 @@ UPDATE `tmp_ct` SET `entry` = 9100003, `name` = 'Расколотая душа',
   `minlevel` = 2, `maxlevel` = 2, `faction` = 14, `rank` = 0, `lootid` = 0, `mingold` = 0, `maxgold` = 0,
   `HealthModifier` = 1.6, `DamageModifier` = 0.5, `VerifiedBuild` = 0;
 INSERT INTO `creature_template` SELECT * FROM `tmp_ct`;
+DELETE FROM `tmp_ct`;
+
+-- 9100005: шаманы круга, 9100006: старейшина (основа: тауренский шаман-наставник Siln Skychaser 3030)
+-- Не атакуются, без меню наставника; дружелюбны ко всем.
+INSERT INTO `tmp_ct` SELECT * FROM `creature_template` WHERE `entry` = 3030;
+UPDATE `tmp_ct` SET `entry` = 9100005, `name` = 'Шаман круга', `subname` = 'Зов предков', `AIName` = '', `ScriptName` = '',
+  `minlevel` = 60, `maxlevel` = 60, `faction` = 35, `npcflag` = 0, `gossip_menu_id` = 0, `unit_flags` = 2,
+  `lootid` = 0, `mingold` = 0, `maxgold` = 0, `VerifiedBuild` = 0;
+INSERT INTO `creature_template` SELECT * FROM `tmp_ct`;
+UPDATE `tmp_ct` SET `entry` = 9100006, `name` = 'Старейшина Тахо Голос Предков', `subname` = 'Призывающий души';
+INSERT INTO `creature_template` SELECT * FROM `tmp_ct`;
 DROP TEMPORARY TABLE `tmp_ct`;
 
 -- Модели: Голос у обеих фракций = шар Света (Razaani Light Orb, 17200),
@@ -60,7 +71,14 @@ INSERT INTO `creature_template_model` (`CreatureID`, `Idx`, `CreatureDisplayID`,
 (9100001, 0, 17200, 1,   1, 0),
 (9100004, 0, 17200, 1,   1, 0),
 (9100002, 0, 1825,  1,   1, 0),
-(9100003, 0, 17607, 1.5, 1, 0);
+(9100003, 0, 17607, 0.6, 1, 0),
+-- шаманы круга: случайная из четырёх моделей тауренов-шаманов (Skychaser, Dawnstrider)
+(9100005, 0, 2123,  1,   1, 0),
+(9100005, 1, 2102,  1,   1, 0),
+(9100005, 2, 2082,  1,   1, 0),
+(9100005, 3, 10180, 1,   1, 0),
+-- старейшина (Narm Skychaser)
+(9100006, 0, 3816,  1.1, 1, 0);
 
 -- Убрать возможные аддоны/ауры, унаследованные по entry (у новых entry их нет, но на случай повторного запуска)
-DELETE FROM `creature_template_addon` WHERE `entry` IN (9100001, 9100002, 9100003, 9100004);
+DELETE FROM `creature_template_addon` WHERE `entry` IN (9100001, 9100002, 9100003, 9100004, 9100005, 9100006);

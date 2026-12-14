@@ -18,11 +18,15 @@ local C = {
     ENTRY = { x = 4922.86, y = 2175.63, z = 638.734, o = 2.00355 },  -- вход в Кузню Душ
     HUB   = { map = 530, x = -1838.16, y = 5301.79, z = -12.428, o = 1.7673 }, -- Шаттрат, Терраса Света
 
-    NPC_VOICE_ALLIANCE = 9100001, -- шар Света, подпись «Свет»
-    NPC_VOICE_HORDE    = 9100004, -- шар Света, подпись «Предки»
     NPC_SOUL  = 9100002,
     NPC_BOSS  = 9100003,
     NPC_ADAL  = 18481,
+    NPC_SHAMAN = 9100005, -- шаманы круга
+    NPC_ELDER  = 9100006, -- Старейшина Тахо Голос Предков
+
+    CIRCLE_COUNT  = 6,    -- шаманов в круге (плюс старейшина перед персонажем)
+    CIRCLE_RADIUS = 6,
+    EMOTE_CHANNEL = 468,  -- EMOTE_STATE_SPELL_CHANNEL_OMNI: каст с поднятыми руками
 
     -- Бафф «Призрак» (9036, виден на панели баффов) в начале пролога, снимается перед испытанием
     GHOST_AURAS = { 9036 },
@@ -36,8 +40,6 @@ local C = {
     HP_BOSS = 90,
     -- Модели тоже задаются скриптом (база может быть не обновлена): { модель, размер }
     LOOK = {
-        [9100001] = { 17200, 1 },    -- Голос (Альянс): шар Света
-        [9100004] = { 17200, 1 },    -- Голос (Орда): шар Света
         [9100002] = { 1825, 1 },     -- Бесформенная душа: призрачный огонёк
         [9100003] = { 17607, 0.6 },  -- Расколотая душа: древний огонёк (модель сама по себе крупная)
     },
@@ -74,15 +76,12 @@ local function Screen(player, text)
     player:SendAreaTriggerMessage(text)
 end
 
-local VOICE = {
-    alliance = {
-        "Не бойся. Ты не первый, кто пришёл на этот свет, и не последний.",
-        "Мир, в который ты пришёл, называется Азерот. Его история ломается, и нам нужны глаза, которые увидят трещины.",
-    },
-    horde = {
-        "Слушай, чужая душа. Предки не знают твоего имени, но ветер принёс тебя к нам.",
-        "Этот мир зовётся Азерот, и его память истекает кровью. Стань тем, кто её запомнит.",
-    },
+local ELDER = {
+    greet  = "Добро пожаловать, душа! Мы рады тебе! И надеемся, ты нам поможешь!",
+    world  = "Этот мир зовётся Азерот. Его память истекает кровью, и предки привели тебя, чтобы ты её запомнил.",
+    fight  = "Тени почуяли тебя! Сражайся, душа, мы держим круг!",
+    boss   = "Осторожно! Большая тень! Она хочет забрать твой свет!",
+    win    = "Ты справился. Предки видели это. Иди к свету, он проведёт тебя дальше.",
 }
 
 ------------------------------------------------------------------------
@@ -149,11 +148,33 @@ local function Spawn(player, run, entry, x, y, z, o)
     return c
 end
 
-local function VoiceSay(player, run, text)
-    -- Голос виден и кричит (облачко + чат), а слова дублируются крупно по центру экрана
-    local voice = GetUnit(player, run.voiceGuid)
-    if voice then voice:SendUnitYell(text, LANG_UNIVERSAL) end
+local function ElderSay(player, run, text)
+    -- Старейшина говорит (облачко + чат), слова дублируются крупно по центру экрана
+    local elder = GetUnit(player, run.elderGuid)
+    if elder then elder:SendUnitSay(text, LANG_UNIVERSAL) end
     Screen(player, text)
+end
+
+local function SpawnCircle(player, run)
+    -- Круг шаманов вокруг персонажа, все смотрят в центр и кастуют с поднятыми руками
+    local cx, cy, cz, po = player:GetX(), player:GetY(), player:GetZ(), player:GetO()
+    local function place(entry, angle)
+        local x = cx + math.cos(angle) * C.CIRCLE_RADIUS
+        local y = cy + math.sin(angle) * C.CIRCLE_RADIUS
+        local c = Spawn(player, run, entry, x, y, cz, angle + math.pi)
+        if c then c:EmoteState(C.EMOTE_CHANNEL) end
+        return c
+    end
+    local elder = place(C.NPC_ELDER, po) -- старейшина прямо перед персонажем
+    if elder then run.elderGuid = elder:GetGUID() end
+    for i = 1, C.CIRCLE_COUNT do
+        place(C.NPC_SHAMAN, po + (2 * math.pi) * i / (C.CIRCLE_COUNT + 1))
+    end
+end
+
+local function ElderEmote(player, run, state)
+    local elder = GetUnit(player, run.elderGuid)
+    if elder then elder:EmoteState(state) end
 end
 
 local function SetGhost(player, on)
@@ -181,10 +202,7 @@ local function BeginScenes(player)
     player:SetDisplayId(C.WISP_DISPLAY)
     player:SetRooted(true)
     After(player, 3000, function(p) if runs[p:GetInstanceId()] and runs[p:GetInstanceId()].stage == 1 then p:SetRooted(true) end end)
-    local vx, vy, vz, vo = Ahead(player, 6)
-    local voiceEntry = (player:GetTeam() == TEAM_HORDE) and C.NPC_VOICE_HORDE or C.NPC_VOICE_ALLIANCE
-    local voice = Spawn(player, run, voiceEntry, vx, vy, vz + 1.5, vo)
-    if voice then run.voiceGuid = voice:GetGUID() end
+    SpawnCircle(player, run)
 
     local t = 1000
     After(player, t,         function(p) Screen(p, "Ты помнишь свет фар.") end)
@@ -195,10 +213,9 @@ local function BeginScenes(player)
         Sys(p, "Причина смерти: грузовик. Классика.")
     end)
 
-    -- Сцена 2. Голос
-    local lines = (player:GetTeam() == TEAM_HORDE) and VOICE.horde or VOICE.alliance
-    After(player, t + 15000, function(p) local r = runs[p:GetInstanceId()]; if r then VoiceSay(p, r, lines[1]) end end)
-    After(player, t + 21000, function(p) local r = runs[p:GetInstanceId()]; if r then VoiceSay(p, r, lines[2]) end end)
+    -- Сцена 2. Старейшина опускает руки и говорит
+    After(player, t + 14000, function(p) local r = runs[p:GetInstanceId()]; if r then ElderEmote(p, r, 0); ElderSay(p, r, ELDER.greet) end end)
+    After(player, t + 20000, function(p) local r = runs[p:GetInstanceId()]; if r then ElderSay(p, r, ELDER.world) end end)
 
     -- Сцена 3. Испытание
     After(player, t + 29000, function(p) StartTrial(p) end)
@@ -211,6 +228,7 @@ StartTrial = function(player)
 
     SetGhost(player, false)
     player:SetRooted(false)
+    ElderSay(player, run, ELDER.fight)
     Sys(player, "Душа пробуждается. Из стен выходит что-то голодное.")
 
     run.soulsLeft = C.SOULS_COUNT
@@ -227,6 +245,7 @@ StartBoss = function(player)
     if not run or run.stage ~= 2 then return end
     run.stage = 3
 
+    ElderSay(player, run, ELDER.boss)
     Sys(player, "Внимание: обнаружен крупный фрагмент. Рекомендация: не стоять на месте.")
     local x, y, z, o = Ahead(player, 10)
     local boss = Spawn(player, run, C.NPC_BOSS, x, y, z, o)
@@ -249,6 +268,7 @@ FinishPrologue = function(player)
     if not run or run.stage ~= 3 then return end
     run.stage = 4
 
+    ElderSay(player, run, ELDER.win)
     Sys(player, "Испытание пройдено. Душа стабилизирована.", "reward")
     After(player, 3000, function(p) Screen(p, "Свет становится ярче…") end)
     After(player, 6000, function(p)
@@ -371,7 +391,7 @@ local function OnKilledByCreature(_, killer, player)
         for _, guid in ipairs(r.spawns) do
             local c = GetUnit(p, guid)
             local e = c and c:GetEntry()
-            if c and c:IsAlive() and e ~= C.NPC_VOICE_ALLIANCE and e ~= C.NPC_VOICE_HORDE then c:AttackStart(p) end
+            if c and c:IsAlive() and (e == C.NPC_SOUL or e == C.NPC_BOSS) then c:AttackStart(p) end
         end
     end)
 end
