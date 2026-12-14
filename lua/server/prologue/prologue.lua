@@ -45,7 +45,7 @@ local C = {
     GHOST_AURA    = 9036, -- бафф «Призрак»
     ROOT_AURA     = 42716,-- обездвиживание без визуала (Self Root Forever)
     WISP_DISPLAY  = 10045,-- персонаж — огонёк до перерождения
-    REBIRTH_SPELL = 635,  -- Свет небес (ранг 1): вспышка при перерождении
+    RESURRECT_SPELL = 24173, -- заклинание наставницы: воскрешение души в круге
     NPC_ADAL      = 18481,
 
     SCENE_DELAY   = 4000, -- пауза после переноса: клиент должен выйти из экрана загрузки
@@ -67,16 +67,22 @@ local run_target = {} -- [guidLow] = точка сцены (карта, коор
 ------------------------------------------------------------------------
 local ELDER = {
     horde = {
+        dark1  = "Ты помнишь свет фар?",
+        dark2  = "Помнишь, как стало тихо?",
+        dark3  = "Твоя жизнь закончилась. Но мы позвали тебя сюда.",
         greet  = "Добро пожаловать, душа! Мы рады тебе! И надеемся, ты нам поможешь!",
         world  = "Этот мир зовётся Азерот. Его память истекает кровью, и предки привели тебя, чтобы ты её запомнил.",
         ritual = "Духи предков! Примите эту душу и дайте ей путь!",
-        bye    = "Иди к свету, душа. Он проведёт тебя дальше. Мы ещё встретимся.",
+        bye    = "Ты снова жив. Иди к свету, он проведёт тебя дальше. Мы ещё встретимся.",
     },
     alliance = {
+        dark1  = "Ты помнишь свет фар?",
+        dark2  = "Помнишь, как стало тихо?",
+        dark3  = "Твоя жизнь закончилась. Но мы позвали тебя сюда.",
         greet  = "Добро пожаловать, душа! Мы рады тебе! И надеемся, ты нам поможешь!",
         world  = "Этот мир зовётся Азерот. Его память истекает кровью, и Элуна привела тебя, чтобы ты её запомнил.",
         ritual = "Элуна, озари эту душу и дай ей путь!",
-        bye    = "Иди к свету, душа. Он проведёт тебя дальше. Мы ещё встретимся.",
+        bye    = "Ты снова жив. Иди к свету, он проведёт тебя дальше. Мы ещё встретимся.",
     },
 }
 
@@ -232,10 +238,10 @@ local function BeginScenes(player)
     player:SetRooted(true)
     After(player, 3000, function(p) if Run(p) then p:AddAura(C.ROOT_AURA, p); p:SetRooted(true) end end)
 
-    -- Сцена 1. Темнота
-    After(player, 1000,  function(p) Screen(p, "Ты помнишь свет фар.") end)
-    After(player, 5000,  function(p) Screen(p, "Помнишь, как стало тихо.") end)
-    After(player, 9000,  function(p) Screen(p, "Твоя жизнь закончилась.") end)
+    -- Сцена 1. Наставница напоминает душе, что с ней случилось
+    After(player, 1000,  function(p) ElderSay(p, "dark1") end)
+    After(player, 5000,  function(p) ElderSay(p, "dark2") end)
+    After(player, 9000,  function(p) ElderSay(p, "dark3") end)
     After(player, 12000, function(p)
         Sys(p, "Обнаружено: вы мертвы. Это нормально. Продолжаем.")
         Sys(p, "Причина смерти: грузовик. Классика.")
@@ -253,48 +259,47 @@ local function BeginScenes(player)
         local elder = Elder(p); if elder then elder:EmoteState(C.EMOTE_CHANNEL) end
         ElderSay(p, "ritual")
     end)
+    -- Сцена 4. Наставница воскрешает душу
     After(player, 32000, function(p)
         EachSpawn(p, function(c) c:EmoteState(0); c:PerformEmote(C.EMOTE_CAST) end)
-        Sys(p, "Ритуал призыва завершён. Душа принята миром.", "reward")
+        local elder = Elder(p)
+        if elder then elder:CastSpell(p, C.RESURRECT_SPELL, true) end
     end)
-    After(player, 35000, function(p) ElderSay(p, "bye") end)
-    After(player, 40000, function(p) Screen(p, "Свет становится ярче…") end)
-
-    -- Сцена 4. Перенос в Шаттрат
-    After(player, 43000, function(p)
-        Cleanup(p)
+    After(player, 34000, function(p)
+        local guidLow = p:GetGUIDLow()
+        DbSetPrologueDone(guidLow, true)
+        p:RemoveAura(C.GHOST_AURA)
         p:RemoveAura(C.ROOT_AURA)
         p:SetRooted(false)
+        p:DeMorph()
+        if p:GetLevel() < 2 then p:SetLevel(2) end
+        Sys(p, "Душа обретает тело.")
+        Sys(p, "Ритуал призыва завершён. Мир: Азерот. Уровень: " .. p:GetLevel() .. ". Знание истории: 0,5%.")
+    end)
+    After(player, 37000, function(p) ElderSay(p, "bye") end)
+    After(player, 41000, function(p)
+        Sys(p, "Предупреждение: знания из игры «World of Warcraft» не засчитываются.")
+    end)
+
+    -- Сцена 5. Свет переносит в Шаттрат
+    After(player, 45000, function(p)
+        Cleanup(p)
         if C.USE_PHASE then p:SetPhaseMask(C.PHASE_NORMAL, true) end
         rebirth[p:GetGUIDLow()] = true
         p:Teleport(C.HUB.map, C.HUB.x, C.HUB.y, C.HUB.z, C.HUB.o)
     end)
 end
 
--- Перерождение (по прибытии в Шаттрат)
+-- Прибытие в Шаттрат
 local function OnRebirth(player)
-    local guidLow = player:GetGUIDLow()
-    rebirth[guidLow] = nil
-    DbSetPrologueDone(guidLow, true)
-
-    player:RemoveAura(C.GHOST_AURA)
-    player:DeMorph()
-    player:CastSpell(player, C.REBIRTH_SPELL, true)
-    if player:GetLevel() < 2 then player:SetLevel(2) end
-    Sys(player, "Душа обретает тело.", "reward")
-
+    rebirth[player:GetGUIDLow()] = nil
     After(player, 2000, function(p)
-        Sys(p, "Душа принята. Мир: Азерот. Уровень: " .. p:GetLevel() .. ". Знание истории: 0,5%.")
-        Sys(p, "Предупреждение: знания из игры «World of Warcraft» не засчитываются.")
-    end)
-    After(player, 5000, function(p)
         Sys(p, "Местоположение: Шаттрат, Запределье. Да, это не Азерот. Да, мы в курсе.")
     end)
     After(player, 8000, function(p)
         local text = "Добро пожаловать, дитя другого мира. Свет укроет тебя, пока ты проходишь свой путь."
         local adal = p:GetNearestCreature(200, C.NPC_ADAL)
         if adal then adal:SendUnitWhisper(text, LANG_UNIVERSAL, p) end
-        Screen(p, "А'дал: " .. text)
     end)
     After(player, 12000, function(p)
         Sys(p, "Статус: «Призванный». Летописец ещё раскладывает свои свитки. Ожидайте.")
