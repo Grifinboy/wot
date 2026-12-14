@@ -50,8 +50,8 @@ local C = {
     RESURRECT_SPELL = 24173, -- заклинание наставницы: воскрешение души в круге
 
     SCENE_DELAY   = 4000, -- пауза после переноса: клиент должен выйти из экрана загрузки
-    -- Речь наставницы: "player" — «как игрок» (белый текст, как /с; имя вписывается в сам текст:
-    -- «Старейшина Тахо: …», потому что клиент не узнаёт имя NPC), "npc" — обычная речь NPC (жёлтая)
+    -- Речь наставницы: "player" — «как игрок» (белый текст, как /с: «Старейшина Тахо говорит: …»),
+    -- "npc" — обычная речь NPC (жёлтая)
     SPEECH = "player",
     ELDER_NAME = { horde = "Старейшина Тахо", alliance = "Архидруид Лаэлин" },
     ELDER_LOOK = { horde = { race = 6, gender = 0, class = 7 }, alliance = { race = 4, gender = 1, class = 11 } },
@@ -245,7 +245,7 @@ local function BeginScenes(player)
     local function say(key)
         return function(c)
             if C.SPEECH == "player" then
-                Scenes.SayAsPlayer(c, elderName .. ": " .. lines[key], elderName, C.ELDER_LOOK[fac]) -- белый текст
+                Scenes.SayAsPlayer(c, lines[key], elderName, C.ELDER_LOOK[fac]) -- «Имя говорит: …» белым
             else
                 c:SendUnitSay(lines[key], LANG_UNIVERSAL)
             end

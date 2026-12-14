@@ -135,33 +135,37 @@ function Scenes.Say(c, text, yell)
     c:SendPacket(pkt)              -- всем игрокам, которые видят NPC
 end
 
--- Речь NPC «как игрок»: белый текст и облачко над головой, как у /с.
--- Клиент 3.3.5 не рисует облачка для речи NPC (CHAT_MSG_MONSTER_SAY), а для речи игроков рисует.
--- Для речи игрока клиент берёт имя говорящего из кэша имён, поэтому сначала сообщаем ему имя NPC
--- (SMSG_NAME_QUERY_RESPONSE), затем шлём CHAT_MSG_SAY от GUID этого NPC.
+-- Речь NPC «как игрок»: белый текст в чате, как у /с: «Старейшина Тахо говорит: …».
+-- Клиент 3.3.5 берёт имя говорящего игрока из своего кэша имён и принимает туда только GUID игроков.
+-- Поэтому реплика идёт от «подставного игрока» — GUID игрока, которого нет на сервере, — а перед ней
+-- клиенту сообщается имя этого GUID (SMSG_NAME_QUERY_RESPONSE). У каждого имени свой GUID, чтобы
+-- переименование не упиралось в кэш клиента.
 local SMSG_NAME_QUERY_RESPONSE = 0x051
 local CHAT_MSG_SAY = 0x01
+local FAKE_GUID_BASE = 0x7F000000 -- далеко за пределами реальных номеров персонажей
 
-local function WritePackedCreatureGuid(pkt, c)
-    -- GUID существа: (0xF130 << 48) | (entry << 24) | counter; упакованный вид — маска + ненулевые байты
-    local counter, entry = c:GetGUIDLow(), c:GetEntry()
-    local b = {
-        counter % 256, math.floor(counter / 256) % 256, math.floor(counter / 65536) % 256,
-        entry % 256, math.floor(entry / 256) % 256, math.floor(entry / 65536) % 256,
-        0x30, 0xF1,
-    }
-    local mask = 0
-    for i = 1, 8 do if b[i] ~= 0 then mask = mask + 2 ^ (i - 1) end end
-    pkt:WriteUByte(mask)
-    for i = 1, 8 do if b[i] ~= 0 then pkt:WriteUByte(b[i]) end end
+local function FakeGuid(name)
+    local h = 0
+    for i = 1, #name do h = (h * 31 + name:byte(i)) % 0xFFFFF end
+    return FAKE_GUID_BASE + h
 end
 
--- look = { race = 6, gender = 0, class = 7 } — для всплывающей карточки имени (не обязательно)
+local function WritePackedLow(pkt, low)
+    local b = { low % 256, math.floor(low / 256) % 256, math.floor(low / 65536) % 256, math.floor(low / 16777216) % 256 }
+    local mask = 0
+    for i = 1, 4 do if b[i] ~= 0 then mask = mask + 2 ^ (i - 1) end end
+    pkt:WriteUByte(mask)
+    for i = 1, 4 do if b[i] ~= 0 then pkt:WriteUByte(b[i]) end end
+end
+
+-- look = { race = 6, gender = 0, class = 7 } — для карточки имени при наведении (не обязательно)
 function Scenes.SayAsPlayer(c, text, name, look)
     name = name or c:GetName() or "?"
     look = look or {}
+    local guid = FakeGuid(name)
+
     local q = CreatePacket(SMSG_NAME_QUERY_RESPONSE, 32 + #name)
-    WritePackedCreatureGuid(q, c)
+    WritePackedLow(q, guid)
     q:WriteUByte(0)                 -- имя известно
     q:WriteString(name)
     q:WriteString("")               -- игровой мир
@@ -169,14 +173,14 @@ function Scenes.SayAsPlayer(c, text, name, look)
     q:WriteUByte(look.gender or 0)
     q:WriteUByte(look.class or 7)
     q:WriteUByte(0)                 -- склонений нет
-    c:SendPacket(q)
+    c:SendPacket(q)                 -- всем, кто видит NPC
 
     local pkt = CreatePacket(SMSG_MESSAGECHAT, 32 + #text)
     pkt:WriteUByte(CHAT_MSG_SAY)
     pkt:WriteULong(0)               -- язык: всеобщий
-    pkt:WriteGUID(c:GetGUID())      -- кто говорит
+    pkt:WriteGUID(guid)             -- «подставной игрок»
     pkt:WriteULong(0)               -- флаги
-    pkt:WriteGUID(c:GetGUID())      -- «адресат» речи игрока — он сам
+    pkt:WriteGUID(guid)             -- адресат речи игрока — он сам
     pkt:WriteULong(#text + 1)
     pkt:WriteString(text)
     pkt:WriteUByte(0)               -- chat tag
