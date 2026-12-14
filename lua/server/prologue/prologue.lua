@@ -316,8 +316,12 @@ local function StartPrologue(player)
     run_target[guidLow] = a
     if AtPlace(player, a) then
         After(player, 1000, BeginScenes)
-    else
+    elseif player:GetMapId() == a.map then
+        -- Перенос в пределах той же карты не вызывает событие смены карты: запускаем сцену сами
         player:Teleport(a.map, a.x, a.y, a.z, a.o)
+        After(player, 2500, function(p) if pending[p:GetGUIDLow()] then BeginScenes(p) end end)
+    else
+        player:Teleport(a.map, a.x, a.y, a.z, a.o) -- сцена начнётся по событию смены карты
     end
 end
 

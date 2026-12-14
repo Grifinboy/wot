@@ -6,6 +6,7 @@
   Вкладки:
     «Сцены»    — сохранённые сцены: телепорт, показ, перенос сюда, копия, удаление, запуск пролога
     «Редактор» — расстановка: NPC, круг, имя, каст, модель, размер, анимация, сдвиг
+    «Телепорт» — все точки телепорта сервера с поиском, перемещение кликом, свои точки
 ]]
 
 local ADDON = "ChroniclesEditor"
@@ -13,6 +14,8 @@ local DB -- ChroniclesEditorDB (сохраняется между сессиям
 
 local state = { id = nil, map = nil, npcs = 0, objs = 0, selKind = "", selI = 0, rows = {}, pending = {} }
 local files, filesPending, fileSel = {}, {}, nil
+local teles, telesPending, teleOffset = {}, {}, 0
+local TELE_ROWS = 18
 local offset, fileOffset = 0, 0
 local ROWS, FILE_ROWS = 9, 10
 
@@ -22,6 +25,18 @@ local ROWS, FILE_ROWS = 9, 10
 local function Send(cmd) SendChatMessage(cmd, "SAY") end
 local function Scene(cmd) Send(".scene " .. cmd) end
 local function Do(cmd) Scene(cmd); Scene("dump") end -- действие + обновить список
+
+-- Отложенный вызов (в 3.3.5 нет C_Timer)
+local later = {}
+local timer = CreateFrame("Frame")
+timer:SetScript("OnUpdate", function(_, elapsed)
+    for i = #later, 1, -1 do
+        local t = later[i]
+        t.left = t.left - elapsed
+        if t.left <= 0 then table.remove(later, i); t.fn() end
+    end
+end)
+local function Later(sec, fn) table.insert(later, { left = sec, fn = fn }) end
 
 ------------------------------------------------------------------------
 -- Окно и вкладки
@@ -65,7 +80,7 @@ local function Page()
     p:Hide()
     return p
 end
-local pScenes, pEdit = Page(), Page()
+local pScenes, pEdit, pTele = Page(), Page(), Page()
 
 -- Помощники: всё создаётся на текущей странице cur
 local cur = f
@@ -121,16 +136,23 @@ local function ListRow(parent, x, y, onClick)
     return b
 end
 
-local tabScenes, tabEdit
+local tabs = {}
+local pages = {}
+local TAB_TITLE = { scenes = "Сцены", edit = "Редактор", tele = "Телепорт" }
 local function ShowTab(name)
-    if name == "scenes" then pScenes:Show(); pEdit:Hide() else pEdit:Show(); pScenes:Hide() end
-    tabScenes:SetText(name == "scenes" and "|cffffffff[ Сцены ]|r" or "Сцены")
-    tabEdit:SetText(name == "edit" and "|cffffffff[ Редактор ]|r" or "Редактор")
+    for k, page in pairs(pages) do
+        if k == name then page:Show() else page:Hide() end
+        tabs[k]:SetText(k == name and ("|cffffffff[ " .. TAB_TITLE[k] .. " ]|r") or TAB_TITLE[k])
+    end
     if DB then DB.tab = name end
-    if name == "scenes" then Scene("ls") else Scene("dump") end
+    if name == "scenes" then Scene("ls")
+    elseif name == "edit" then Scene("dump")
+    elseif name == "tele" and #teles == 0 then Scene("telelist") end
 end
-tabScenes = Btn("Сцены", 160, 22, -36, function() ShowTab("scenes") end, f)
-tabEdit = Btn("Редактор", 160, 196, -36, function() ShowTab("edit") end, f)
+pages.scenes, pages.edit, pages.tele = pScenes, pEdit, pTele
+tabs.scenes = Btn("Сцены", 108, 22, -36, function() ShowTab("scenes") end, f)
+tabs.edit = Btn("Редактор", 108, 134, -36, function() ShowTab("edit") end, f)
+tabs.tele = Btn("Телепорт", 108, 246, -36, function() ShowTab("tele") end, f)
 
 ------------------------------------------------------------------------
 -- Вкладка «Сцены»
@@ -385,6 +407,77 @@ Refresh = function()
 end
 
 ------------------------------------------------------------------------
+-- Вкладка «Телепорт»
+------------------------------------------------------------------------
+cur = pTele
+local teleRows = {}
+local RefreshTele
+
+Label("Поиск", 22, -10)
+local eFind = Edit(150, 62, -6, "")
+local function Find() Scene("telelist " .. Val(eFind)) end
+eFind:SetScript("OnEnterPressed", function(self) self:ClearFocus(); Find() end)
+Btn("Найти", 70, 222, -6, Find)
+Btn("Все", 50, 296, -6, function() eFind:SetText(""); Find() end)
+
+local function Go(name) return function() Send(".tele " .. name) end end
+Btn("Шаттрат", 80, 20, -32, Go("Shattrath"))
+Btn("Святилище Ремула", 130, 102, -32, Go("ShrineOfRemulos"))
+Btn("Лунная поляна", 110, 234, -32, Go("Moonglade"))
+Btn("Чёрные топи", 110, 20, -56, Go("TheBlackMorass"))
+Btn("Кузня Душ", 100, 132, -56, Go("TheForgeOfSoulsInstance"))
+Btn("GM-остров", 90, 234, -56, Go("GMIsland"))
+
+local teleSummary = Label("Клик по строке — перенестись туда", 22, -86, "GameFontNormal")
+for i = 1, TELE_ROWS do
+    teleRows[i] = ListRow(pTele, 22, -106 - (i - 1) * 19, function(self)
+        if self.tele then Send(".tele " .. self.tele.name) end
+    end)
+end
+Btn("Выше", 70, 20, -452, function() teleOffset = math.max(0, teleOffset - TELE_ROWS); RefreshTele() end)
+Btn("Ниже", 70, 94, -452, function()
+    if teleOffset + TELE_ROWS < #teles then teleOffset = teleOffset + TELE_ROWS end
+    RefreshTele()
+end)
+
+Label("|cffffd100Свои точки|r", 22, -486, "GameFontNormal")
+Label("Имя (латиницей, без пробелов)", 22, -508)
+local eNewTele = Edit(150, 22, -524, "")
+Btn("Сохранить это место", 140, 186, -524, function()
+    local name = Val(eNewTele):gsub("%s", "_")
+    if name == "" then return end
+    Send(".tele add " .. name)
+    eFind:SetText(name)
+    Later(1.5, Find)
+end)
+local teleDelArmed, bTeleDel = false, nil
+bTeleDel = Btn("Удалить точку с этим именем", 200, 22, -550, function()
+    local name = Val(eNewTele)
+    if name == "" then return end
+    if not teleDelArmed then teleDelArmed = true; bTeleDel:SetText("|cffff4040Точно удалить?|r"); return end
+    teleDelArmed = false
+    bTeleDel:SetText("Удалить точку с этим именем")
+    Send(".tele del " .. name)
+    Later(1.5, Find)
+end)
+
+RefreshTele = function()
+    teleSummary:SetText(#teles == 0 and "Ничего не найдено" or
+        string.format("Найдено: %d%s. Клик по строке — перенестись", #teles, #teles >= 300 and "+ (уточни поиск)" or ""))
+    for i = 1, TELE_ROWS do
+        local b = teleRows[i]
+        local r = teles[teleOffset + i]
+        b.tele = r
+        if r then
+            b.text:SetText(r.name .. "   |cff999999" .. r.mapName .. "|r")
+            b:Show()
+        else
+            b:Hide()
+        end
+    end
+end
+
+------------------------------------------------------------------------
 -- Разбор ответа сервера: строки [SCN]... (разделитель ~)
 ------------------------------------------------------------------------
 local function Split(s)
@@ -415,6 +508,13 @@ local function OnScn(line)
         state.pending = {}
         if offset >= #state.rows then offset = 0 end
         Refresh()
+    elseif kind == "tele" then
+        table.insert(telesPending, { name = p[2], map = p[3], mapName = p[4] or "" })
+    elseif kind == "teles" then
+        teles = telesPending
+        telesPending = {}
+        teleOffset = 0
+        RefreshTele()
     elseif kind == "file" then
         table.insert(filesPending, { id = p[2], map = p[3], npcs = p[4], objs = p[5] })
     elseif kind == "files" then
@@ -459,3 +559,4 @@ end
 
 Refresh()
 RefreshFiles()
+RefreshTele()

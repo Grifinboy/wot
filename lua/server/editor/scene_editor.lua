@@ -34,6 +34,9 @@
   .scene remove <id>              удалить файл сцены
   .scene play <id>                показать сцену на 60 секунд (без редактирования)
 
+  Телепорт:
+  .scene telelist [фильтр]        точки телепорта сервера (game_tele) для вкладки «Телепорт»
+
   Для аддона-билдера (ChroniclesEditor):
   .scene dump                     состояние сцены служебными строками [SCN]...
   .scene pick <npc|obj> <номер>   выбрать элемент по номеру
@@ -361,6 +364,23 @@ function Cmd.play(p, _, args)
     Msg(p, "Показ сцены «" .. d.id .. "» на 60 секунд: NPC " .. n .. ".")
 end
 
+local MAP_NAMES = { [0] = "Вост. королевства", [1] = "Калимдор", [530] = "Запределье", [571] = "Нордскол" }
+
+function Cmd.telelist(p, _, args)
+    local filter = (args[1] or ""):gsub("[^%w_%-]", "")
+    local q = WorldDBQuery("SELECT name, map FROM game_tele" ..
+        (filter ~= "" and (" WHERE name LIKE '%" .. filter .. "%'") or "") .. " ORDER BY name LIMIT 300")
+    local n = 0
+    if q then
+        repeat
+            n = n + 1
+            local map = q:GetUInt32(1)
+            p:SendBroadcastMessage("[SCN]tele~" .. q:GetString(0) .. "~" .. map .. "~" .. (MAP_NAMES[map] or ("карта " .. map)))
+        until not q:NextRow()
+    end
+    p:SendBroadcastMessage("[SCN]teles~" .. n)
+end
+
 function Cmd.move(p, st)
     local e, kind, i = Selected(p, st); if not e then return end
     e.x, e.y, e.z, e.o = p:GetX(), p:GetY(), p:GetZ(), p:GetO()
@@ -468,7 +488,7 @@ local function OnCommand(_, player, command)
     local guidLow = player:GetGUIDLow()
     local st = edit[guidLow]
     if NEEDS_SCENE[sub] and not st then Msg(player, "Сначала .scene new <id> или .scene edit <id>") return false end
-    if st and st.data.map ~= player:GetMapId() and not ({ new = 1, edit = 1, stop = 1, dump = 1, ls = 1, ["goto"] = 1, remove = 1, play = 1, moveto = 1, copy = 1 })[sub] then
+    if st and st.data.map ~= player:GetMapId() and not ({ new = 1, edit = 1, stop = 1, dump = 1, ls = 1, ["goto"] = 1, remove = 1, play = 1, moveto = 1, copy = 1, telelist = 1 })[sub] then
         Msg(player, "Сцена на карте " .. st.data.map .. ", а ты на " .. player:GetMapId() .. ".") return false
     end
     fn(player, st, args, guidLow)
