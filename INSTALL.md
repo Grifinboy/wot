@@ -1,0 +1,32 @@
+# Установка на сервер
+
+Предполагается: AzerothCore собран в `~/azerothcore`, работает mod-ale, MySQL с пользователем `acore`.
+
+## 1. Репозиторий на сервере
+
+```bash
+cd ~ && git clone https://github.com/Grifinboy/wot.git
+```
+Обновлять потом: `cd ~/wot && git pull`.
+
+## 2. SQL
+
+```bash
+cd ~/wot
+sudo mysql acore_characters < sql/characters/00_chronicles_schema.sql
+sudo mysql acore_world      < sql/world/00_chronicles_schema.sql
+sudo mysql acore_world      < sql/world/01_start_shattrath.sql
+sudo mysql acore_world      < sql/world/02_prologue_forge_of_souls.sql
+```
+
+## 3. Lua-скрипты
+
+Папка `lua/server` подключается к серверу ссылкой, поэтому после `git pull` достаточно `reload ale`:
+```bash
+ln -s ~/wot/lua/server ~/azerothcore/env/dist/bin/lua_scripts/chronicles
+```
+
+## 4. Перезапуск
+
+Изменения в шаблонах существ и картах требуют перезапуска worldserver (`server shutdown 1`, затем `./worldserver`).
+Для правок только в Lua хватит команды `reload ale` в консоли worldserver.
