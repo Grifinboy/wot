@@ -1,3 +1,4 @@
+SET NAMES utf8mb4;
 -- Хроники Азерота: схема базы персонажей (acore_characters)
 -- MySQL 8.4.
 
