@@ -484,12 +484,25 @@ function Perception.Snapshot(c,p,e)
             if u:IsInCombat() then t.nearby_combat=t.nearby_combat+1 end
         end
     end
+    -- ALE exposes hostility through the range query, not Unit:IsHostileTo.
+    -- hostile=1, dead=1: living hostile creatures only.
+    local hostileIds={}
+    local ok,hostiles=pcall(function() return c:GetCreaturesInRange(20,0,1,1) end)
+    local hostilityKnown=ok and type(hostiles)=="table"
+    if hostilityKnown then
+        for _,u in pairs(hostiles) do hostileIds[u:GetGUIDLow()]=true end
+    else
+        t.nearby_hostiles=nil -- unknown, not zero
+    end
     local nearest={}
     for _,u in pairs(c:GetCreaturesInRange(20,0,0,1) or {}) do
         if u:GetGUIDLow()~=c:GetGUIDLow() and SameWorld(c,u) and c:IsWithinLoS(u) then
             t.nearby_creatures=t.nearby_creatures+1
-            local hostile=c:IsHostileTo(u)
-            if hostile then t.nearby_hostiles=t.nearby_hostiles+1 end
+            local hostile
+            if hostilityKnown then
+                hostile=hostileIds[u:GetGUIDLow()]==true
+                if hostile then t.nearby_hostiles=t.nearby_hostiles+1 end
+            end
             if u:IsInCombat() then t.nearby_combat=t.nearby_combat+1 end
             nearest[#nearest+1]={name=u:GetName(),distance=math.floor(c:GetDistance(u)),hostile=hostile,combat=u:IsInCombat()}
         end
@@ -762,7 +775,7 @@ local function OnCommand(_, player, command)
             if not SameWorld(c,player) or c:GetDistance(player)>CFG.RANGE then Notify(player,"Подойди к NPC."); return false end
             local ok,snapshot=pcall(Perception.Snapshot,c,player,e)
             if ok then
-                Notify(player,"HP: "..snapshot.self.health_pct.."%; зона: "..snapshot.zone_id.."; игроки: "..snapshot.nearby_players.."; NPC: "..snapshot.nearby_creatures.."; враги: "..snapshot.nearby_hostiles.."; в бою: "..snapshot.nearby_combat)
+                Notify(player,"HP: "..snapshot.self.health_pct.."%; зона: "..snapshot.zone_id.."; игроки: "..snapshot.nearby_players.."; NPC: "..snapshot.nearby_creatures.."; враги: "..tostring(snapshot.nearby_hostiles or "неизвестно").."; в бою: "..snapshot.nearby_combat)
             else Notify(player,"Ошибка восприятия; см. консоль."); print("[Chronicles] AI perception: "..tostring(snapshot)) end
         end
     elseif sub == "life" then
