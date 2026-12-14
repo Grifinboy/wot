@@ -27,6 +27,11 @@ sudo mysql --default-character-set=utf8mb4 acore_world      < sql/world/03_resto
 sudo mysql --default-character-set=utf8mb4 acore_world < sql/world/04_npc_slots.sql
 ```
 
+Пустой Шаттрат (убрать всех NPC и объекты города; бэкап сохраняется, вернуть — `06_restore_shattrath.sql`):
+```bash
+sudo mysql --default-character-set=utf8mb4 acore_world < sql/world/05_empty_shattrath.sql
+```
+
 ## 3. Lua-скрипты
 
 Папка `lua/server` подключается к серверу ссылкой, поэтому после `git pull` достаточно `reload ale`:

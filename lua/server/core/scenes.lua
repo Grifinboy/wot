@@ -39,6 +39,25 @@ function Scenes.Exists(id)
     return false
 end
 
+-- Список id сохранённых сцен (по файлам *.scene в папке сцен)
+function Scenes.List()
+    local ids = {}
+    local h = io.popen('ls -1 "' .. Scenes.DIR .. '" 2>/dev/null')
+    if h then
+        for line in h:lines() do
+            local id = line:match("^([%w_%-]+)%.scene$")
+            if id then table.insert(ids, id) end
+        end
+        h:close()
+    end
+    table.sort(ids)
+    return ids
+end
+
+function Scenes.Remove(id)
+    return os.remove(path(id))
+end
+
 function Scenes.Load(id)
     local chunk, err = loadfile(path(id))
     if not chunk then return nil, err end

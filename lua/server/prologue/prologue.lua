@@ -85,7 +85,11 @@ local ELDER = {
     },
 }
 
+local forceFaction = {} -- [guidLow] = "horde"|"alliance": GM-проверка чужой сцены (.prologue alliance)
+
 local function Faction(player)
+    local f = forceFaction[player:GetGUIDLow()]
+    if f then return f end
     return (player:GetTeam() == TEAM_HORDE) and "horde" or "alliance"
 end
 
@@ -287,6 +291,7 @@ end
 -- Прибытие в Шаттрат
 local function OnRebirth(player)
     rebirth[player:GetGUIDLow()] = nil
+    forceFaction[player:GetGUIDLow()] = nil
     After(player, 2000, function(p)
         Sys(p, "Местоположение: Шаттрат, Запределье. Да, это не Азерот. Да, мы в курсе.")
     end)
@@ -361,9 +366,11 @@ end
 local function OnCommand(_, player, command)
     if not player or not command then return end
     command = command:lower():gsub("^%s*%.?", ""):gsub("%s+$", "")
-    if command ~= "prologue" then return end
+    local word, arg = command:match("^(%S+)%s*(%S*)")
+    if word ~= "prologue" then return end
     if player:GetGMRank() < 1 then return end -- аккаунт GM, режим .gm on не нужен
     local guidLow = player:GetGUIDLow()
+    forceFaction[guidLow] = (arg == "horde" or arg == "alliance") and arg or nil
     DbEnsureRow(guidLow)
     DbSetPrologueDone(guidLow, false)
     Cleanup(player)

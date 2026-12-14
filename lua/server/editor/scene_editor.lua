@@ -24,6 +24,16 @@
   .scene save                     сохранить в файл
   .scene stop                     убрать расставленное (несохранённое пропадёт)
 
+  Управление сценами:
+  .scene ls                       список сохранённых сцен
+  .scene goto <id>                телепорт к точке души сцены
+  .scene moveto                   перенести открытую сцену целиком сюда (точка души = ты, поворот = твой взгляд)
+  .scene moveto <id>              то же для сохранённой сцены, можно с другой карты
+  .scene saveas <новый id>        сохранить открытую сцену под новым именем
+  .scene copy <id> <новый id>     копия файла сцены
+  .scene remove <id>              удалить файл сцены
+  .scene play <id>                показать сцену на 60 секунд (без редактирования)
+
   Для аддона-билдера (ChroniclesEditor):
   .scene dump                     состояние сцены служебными строками [SCN]...
   .scene pick <npc|obj> <номер>   выбрать элемент по номеру
@@ -98,7 +108,8 @@ function Cmd.help(p)
 .scene new <id> | edit <id> | anchor | save | stop | list
 .scene npc <entry> [tag] | ring <entry> <n> <r> [анимация] | obj <entry>
 .scene sel | tag <имя> | emote <n> | emoteall <n> | model <id> | scale <n> | move | face | del
-.scene name <Имя> [; подпись] | cast <spell> [soul|self] [каждые N с]]==]):gmatch("[^\n]+") do
+.scene name <Имя> [; подпись] | cast <spell> [soul|self] [каждые N с]
+.scene ls | goto <id> | moveto [id] | saveas <id> | copy <id> <новый> | remove <id> | play <id>]==]):gmatch("[^\n]+") do
         Msg(p, line)
     end
 end
@@ -262,6 +273,94 @@ function Cmd.cast(p, st, args)
     Msg(p, "Каст: " .. Describe(e, "npc", i))
 end
 
+function Cmd.ls(p)
+    local ids = Scenes.List()
+    for _, id in ipairs(ids) do
+        local d = Scenes.Load(id)
+        p:SendBroadcastMessage("[SCN]" .. table.concat({ "file", id, d and d.map or "?", d and #d.npcs or 0, d and #d.objects or 0 }, "~"))
+    end
+    p:SendBroadcastMessage("[SCN]files~" .. #ids)
+    Msg(p, #ids == 0 and "Сохранённых сцен нет." or ("Сцен: " .. #ids .. " — " .. table.concat(ids, ", ")))
+end
+
+Cmd["goto"] = function(p, _, args)
+    local d, err = Scenes.Load(args[1] or "")
+    if not d then Msg(p, "Не открыть «" .. tostring(args[1]) .. "»: " .. tostring(err)) return end
+    local a = d.anchor or (d.npcs[1] and { x = d.npcs[1].x, y = d.npcs[1].y, z = d.npcs[1].z, o = 0 })
+    if not a then Msg(p, "В сцене нет точки души.") return end
+    p:Teleport(d.map, a.x, a.y, a.z + 0.5, a.o or 0)
+    Msg(p, "Телепорт к сцене «" .. d.id .. "».")
+end
+
+function Cmd.moveto(p, st, args, guidLow)
+    if args and args[1] then
+        -- .scene moveto <id>: открыть сцену без расстановки (можно с другой карты) и перенести сюда
+        local data, err = Scenes.Load(args[1])
+        if not data then Msg(p, "Не открыть «" .. args[1] .. "»: " .. tostring(err)) return end
+        if st then Scenes.Despawn(p, st.npcGuids); Scenes.Despawn(p, st.objGuids) end
+        st = { data = data, npcGuids = {}, objGuids = {} }
+        edit[guidLow] = st
+    end
+    if not st then Msg(p, "Сначала открой сцену или укажи id: .scene moveto prologue_horde") return end
+    local d = st.data
+    local a = d.anchor or Pos(p)
+    local nx, ny, nz, no = p:GetX(), p:GetY(), p:GetZ(), p:GetO()
+    local dth = no - (a.o or 0)
+    local cs, sn = math.cos(dth), math.sin(dth)
+    local function move(e)
+        local rx, ry = e.x - a.x, e.y - a.y
+        e.x, e.y = nx + rx * cs - ry * sn, ny + rx * sn + ry * cs
+        e.z = nz + (e.z - a.z)
+        e.o = ((e.o or 0) + dth) % (2 * math.pi)
+    end
+    for _, e in ipairs(d.npcs) do move(e) end
+    for _, e in ipairs(d.objects) do move(e) end
+    d.anchor = { x = nx, y = ny, z = nz, o = no }
+    d.map = p:GetMapId()
+    for i in ipairs(d.npcs) do Respawn(p, st, i) end
+    for i in ipairs(d.objects) do RespawnObj(p, st, i) end
+    Msg(p, "Сцена перенесена сюда и развёрнута по твоему взгляду. Не забудь «Сохранить».")
+end
+
+function Cmd.copy(p, _, args)
+    local from, to = args[1], args[2]
+    if not (from and to and to:match("^[%w_%-]+$")) then Msg(p, "Пример: .scene copy prologue_horde prologue_alliance") return end
+    local d, err = Scenes.Load(from)
+    if not d then Msg(p, "Не открыть «" .. from .. "»: " .. tostring(err)) return end
+    if Scenes.Exists(to) then Msg(p, "Сцена «" .. to .. "» уже есть, выбери другое имя.") return end
+    d.id = to
+    local ok, e2 = Scenes.Save(d)
+    Msg(p, ok and ("Скопировано: «" .. from .. "» → «" .. to .. "».") or ("Ошибка: " .. tostring(e2)))
+    Cmd.ls(p)
+end
+
+function Cmd.saveas(p, st, args)
+    local id = args[1]
+    if not id or not id:match("^[%w_%-]+$") then Msg(p, "Пример: .scene saveas prologue_alliance") return end
+    st.data.id = id
+    Cmd.save(p, st)
+end
+
+function Cmd.remove(p, _, args)
+    local id = args[1]
+    if not id or not Scenes.Exists(id) then Msg(p, "Нет сцены «" .. tostring(id) .. "».") return end
+    Scenes.Remove(id)
+    Msg(p, "Сцена «" .. id .. "» удалена.")
+    Cmd.ls(p)
+end
+
+function Cmd.play(p, _, args)
+    local d, err = Scenes.Load(args[1] or "")
+    if not d then Msg(p, "Не открыть «" .. tostring(args[1]) .. "»: " .. tostring(err)) return end
+    if d.map ~= p:GetMapId() then Msg(p, "Сцена на карте " .. d.map .. ". Сначала «Телепорт к сцене».") return end
+    local n = 0
+    Scenes.Spawn(p, d, nil, function(c)
+        n = n + 1
+        c:RegisterEvent(function(_, _, _, cr) if cr then cr:DespawnOrUnsummon(0) end end, 60000, 1)
+    end)
+    Msg(p, "Показ сцены «" .. d.id .. "» на 60 секунд: NPC " .. n .. ".")
+end
+
 function Cmd.move(p, st)
     local e, kind, i = Selected(p, st); if not e then return end
     e.x, e.y, e.z, e.o = p:GetX(), p:GetY(), p:GetZ(), p:GetO()
@@ -349,7 +448,7 @@ function Cmd.stop(p, st, _, guidLow)
     Msg(p, "Редактирование закрыто, расставленное убрано.")
 end
 
-local NEEDS_SCENE = { anchor = 1, npc = 1, ring = 1, emoteall = 1, pick = 1, nudge = 1, name = 1, cast = 1, obj = 1, sel = 1, tag = 1, emote = 1, model = 1,
+local NEEDS_SCENE = { anchor = 1, npc = 1, ring = 1, emoteall = 1, pick = 1, nudge = 1, name = 1, cast = 1, saveas = 1, obj = 1, sel = 1, tag = 1, emote = 1, model = 1,
                       scale = 1, move = 1, face = 1, del = 1, list = 1, save = 1, stop = 1 }
 
 local function OnCommand(_, player, command)
@@ -369,7 +468,7 @@ local function OnCommand(_, player, command)
     local guidLow = player:GetGUIDLow()
     local st = edit[guidLow]
     if NEEDS_SCENE[sub] and not st then Msg(player, "Сначала .scene new <id> или .scene edit <id>") return false end
-    if st and st.data.map ~= player:GetMapId() and sub ~= "new" and sub ~= "edit" and sub ~= "stop" and sub ~= "dump" then
+    if st and st.data.map ~= player:GetMapId() and not ({ new = 1, edit = 1, stop = 1, dump = 1, ls = 1, ["goto"] = 1, remove = 1, play = 1, moveto = 1, copy = 1 })[sub] then
         Msg(player, "Сцена на карте " .. st.data.map .. ", а ты на " .. player:GetMapId() .. ".") return false
     end
     fn(player, st, args, guidLow)
