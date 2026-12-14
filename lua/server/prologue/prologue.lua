@@ -18,13 +18,15 @@ local C = {
     ENTRY = { x = 4922.86, y = 2175.63, z = 638.734, o = 2.00355 },  -- вход в Кузню Душ
     HUB   = { map = 530, x = -1838.16, y = 5301.79, z = -12.428, o = 1.7673 }, -- Шаттрат, Терраса Света
 
-    NPC_VOICE = 9100001,
+    NPC_VOICE_ALLIANCE = 9100001, -- шар Света
+    NPC_VOICE_HORDE    = 9100004, -- дух предка
     NPC_SOUL  = 9100002,
     NPC_BOSS  = 9100003,
     NPC_ADAL  = 18481,
 
-    -- Ауры «духа» в начале пролога. Проверить в игре: .aura 10848 / .aura 17327
-    GHOST_AURAS = { 10848, 17327 },
+    -- Аура призрака (та же, что при смерти): режим призрака в начале пролога
+    GHOST_AURAS = { 8326 },
+    SCENE_DELAY = 4000,   -- пауза после переноса: клиент должен выйти из экрана загрузки
     BOSS_SPELL  = 686,    -- Стрела Тьмы (ранг 1), каст мгновенный (triggered)
     REBIRTH_SPELL = 635,  -- Свет небес (ранг 1): визуальная вспышка при перерождении
 
@@ -131,12 +133,10 @@ local function Spawn(player, run, entry, x, y, z, o)
 end
 
 local function VoiceSay(player, run, text)
+    -- Голос виден и кричит (облачко + чат), а слова дублируются крупно по центру экрана
     local voice = GetUnit(player, run.voiceGuid)
-    if voice then
-        voice:SendUnitWhisper(text, LANG_UNIVERSAL, player, true) -- шёпот босса: крупный текст по центру
-    else
-        Screen(player, text)
-    end
+    if voice then voice:SendUnitYell(text, LANG_UNIVERSAL) end
+    Screen(player, text)
 end
 
 local function SetGhost(player, on)
@@ -162,8 +162,10 @@ local function BeginScenes(player)
     -- Сцена 1. Темнота
     SetGhost(player, true)
     player:SetRooted(true)
-    local vx, vy, vz, vo = Ahead(player, -3)
-    local voice = Spawn(player, run, C.NPC_VOICE, vx, vy, vz, vo)
+    After(player, 3000, function(p) if runs[p:GetInstanceId()] and runs[p:GetInstanceId()].stage == 1 then p:SetRooted(true) end end)
+    local vx, vy, vz, vo = Ahead(player, 6)
+    local voiceEntry = (player:GetTeam() == TEAM_HORDE) and C.NPC_VOICE_HORDE or C.NPC_VOICE_ALLIANCE
+    local voice = Spawn(player, run, voiceEntry, vx, vy, vz + 1.5, vo)
     if voice then run.voiceGuid = voice:GetGUID() end
 
     local t = 1000
@@ -259,7 +261,8 @@ local function OnRebirth(player)
     After(player, 7000, function(p)
         local adal = p:GetNearestCreature(200, C.NPC_ADAL)
         local text = "Добро пожаловать, дитя другого мира. Свет укроет тебя, пока ты проходишь свой путь."
-        if adal then adal:SendUnitWhisper(text, LANG_UNIVERSAL, p, true) else Screen(p, text) end
+        if adal then adal:SendUnitWhisper(text, LANG_UNIVERSAL, p) end
+        Screen(p, "А'дал: " .. text)
     end)
     After(player, 11000, function(p)
         Sys(p, "Статус: «Призванный». Летописец ещё раскладывает свои свитки. Ожидайте.")
@@ -299,7 +302,7 @@ end
 local function OnMapChange(_, player)
     local guidLow = player:GetGUIDLow()
     if player:GetMapId() == C.MAP and pending[guidLow] then
-        After(player, 1500, BeginScenes)
+        After(player, C.SCENE_DELAY, BeginScenes)
     elseif rebirth[guidLow] and player:GetMapId() == C.HUB.map then
         After(player, 1000, OnRebirth)
     end
@@ -346,7 +349,8 @@ local function OnKilledByCreature(_, killer, player)
         if not r then return end
         for _, guid in ipairs(r.spawns) do
             local c = GetUnit(p, guid)
-            if c and c:IsAlive() and c:GetEntry() ~= C.NPC_VOICE then c:AttackStart(p) end
+            local e = c and c:GetEntry()
+            if c and c:IsAlive() and e ~= C.NPC_VOICE_ALLIANCE and e ~= C.NPC_VOICE_HORDE then c:AttackStart(p) end
         end
     end)
 end

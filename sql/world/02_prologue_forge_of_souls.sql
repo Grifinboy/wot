@@ -22,16 +22,19 @@ WHERE t.`map_id` = 632 AND t.`difficulty` = 0;
 
 -- 4. Существа пролога (диапазон id Хроник: 9100000+)
 --    Создаются копированием существующих шаблонов, чтобы не зависеть от порядка столбцов.
-DELETE FROM `creature_template`       WHERE `entry` IN (9100001, 9100002, 9100003);
-DELETE FROM `creature_template_model` WHERE `CreatureID` IN (9100001, 9100002, 9100003);
+DELETE FROM `creature_template`       WHERE `entry` IN (9100001, 9100002, 9100003, 9100004);
+DELETE FROM `creature_template_model` WHERE `CreatureID` IN (9100001, 9100002, 9100003, 9100004);
 
 DROP TEMPORARY TABLE IF EXISTS `tmp_ct`;
 CREATE TEMPORARY TABLE `tmp_ct` LIKE `creature_template`;
 
--- 9100001: «Голос» (невидимый говорящий, основа: Invisible Stalker 15214)
+-- 9100001: «Голос» для Альянса (видимый шар Света), 9100004: «Голос» для Орды (дух предка)
+-- Основа: Invisible Stalker 15214. Видимые (без флага триггера), не выбираются и не атакуются.
 INSERT INTO `tmp_ct` SELECT * FROM `creature_template` WHERE `entry` = 15214;
-UPDATE `tmp_ct` SET `entry` = 9100001, `name` = 'Голос', `subname` = '', `AIName` = '', `ScriptName` = '',
-  `minlevel` = 80, `maxlevel` = 80, `faction` = 35, `unit_flags` = 33554434, `VerifiedBuild` = 0;
+UPDATE `tmp_ct` SET `entry` = 9100001, `name` = 'Голос', `subname` = 'Свет', `AIName` = '', `ScriptName` = '',
+  `minlevel` = 80, `maxlevel` = 80, `faction` = 35, `unit_flags` = 33554434, `flags_extra` = 0, `VerifiedBuild` = 0;
+INSERT INTO `creature_template` SELECT * FROM `tmp_ct`;
+UPDATE `tmp_ct` SET `entry` = 9100004, `subname` = 'Предки';
 INSERT INTO `creature_template` SELECT * FROM `tmp_ct`;
 DELETE FROM `tmp_ct`;
 
@@ -51,11 +54,13 @@ UPDATE `tmp_ct` SET `entry` = 9100003, `name` = 'Расколотая душа',
 INSERT INTO `creature_template` SELECT * FROM `tmp_ct`;
 DROP TEMPORARY TABLE `tmp_ct`;
 
--- Модели: голос невидим (1126), души: Corrupted Soul Fragment (30233) и Unleashed Soul (14594, увеличенная)
+-- Модели: Голос Альянса = шар Света (Razaani Light Orb, 17200), Голос Орды = дух предка (Ancestral Spirit, 3824),
+-- души: Corrupted Soul Fragment (30233) и Unleashed Soul (14594, увеличенная)
 INSERT INTO `creature_template_model` (`CreatureID`, `Idx`, `CreatureDisplayID`, `DisplayScale`, `Probability`, `VerifiedBuild`) VALUES
-(9100001, 0, 1126,  1,   1, 0),
+(9100001, 0, 17200, 1,   1, 0),
+(9100004, 0, 3824,  1,   1, 0),
 (9100002, 0, 30233, 1,   1, 0),
 (9100003, 0, 14594, 1.6, 1, 0);
 
 -- Убрать возможные аддоны/ауры, унаследованные по entry (у новых entry их нет, но на случай повторного запуска)
-DELETE FROM `creature_template_addon` WHERE `entry` IN (9100001, 9100002, 9100003);
+DELETE FROM `creature_template_addon` WHERE `entry` IN (9100001, 9100002, 9100003, 9100004);
