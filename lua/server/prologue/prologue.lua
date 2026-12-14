@@ -48,8 +48,12 @@ local runs    = {}   -- [instanceId] = { owner, stage, spawns = {guid...}, souls
 ------------------------------------------------------------------------
 local SYS = "|cff33ccff[Система]|r "
 
-local function Sys(player, text)
-    player:SendBroadcastMessage(SYS .. text)
+local function Sys(player, text, style)
+    if Chronicles and Chronicles.System then
+        Chronicles.System(player, text, style)
+    else
+        player:SendBroadcastMessage(SYS .. text)
+    end
 end
 
 local function Screen(player, text)
@@ -225,7 +229,7 @@ FinishPrologue = function(player)
     if not run or run.stage ~= 3 then return end
     run.stage = 4
 
-    Sys(player, "Испытание пройдено. Душа стабилизирована.")
+    Sys(player, "Испытание пройдено. Душа стабилизирована.", "reward")
     After(player, 3000, function(p) Screen(p, "Свет становится ярче…") end)
     After(player, 6000, function(p)
         local r = runs[p:GetInstanceId()]
