@@ -23,6 +23,9 @@
       .ai list           роли и «живые» NPC
       .ai ask <текст>    спросить выделенного «живого» NPC (без /с)
       .ai status         ключ, модель, состояние
+      .ai life on|off|status  автономная жизнь выбранного NPC
+      .ai mark <id>      точка прогулок на позиции GM
+      .ai points         список точек
 ]]
 Chronicles = Chronicles or {}
 local Ai = {}
@@ -54,6 +57,10 @@ local CFG = {
     CHUNK      = 230,              -- байт в одной строке чата (лимит клиента ~255)
     LEASH      = 60,
     FOLLOW_TTL = 30,
+    LIFE_TICK = 3000,              -- миллисекунды между локальными решениями
+    LIFE_WANDER = 8,               -- прогулка без заданных точек
+    LIFE_GREETING = 90,            -- секунд между приветствиями одного NPC
+    LIFE_CHAT_PAUSE = 25,          -- пауза прогулок после общения
     SPEECH     = "player",         -- "player" — белым, как /с; "npc" — обычная речь NPC
 }
 Ai.CFG = CFG
@@ -163,12 +170,132 @@ local function SameWorld(a,b)
 end
 local function Stop(c,e)
     e.motion=nil
+    if e.life then e.life.travel=nil; e.life.state="idle" end
     if not c:IsInCombat() then
         c:MoveClear(false)
         c:MoveStop()
         c:MoveIdle()
     end
 end
+------------------------------------------------------------------------
+-- Автономная жизнь: локальный цикл, не расходует токены AI.
+-- Включается только GM; сюжетные NPC и пролог остаются на своих местах.
+------------------------------------------------------------------------
+local GREETINGS = {
+    elder_horde = "Да хранят тебя духи предков, путник.",
+    elder_alliance = "Пусть свет Элуны озаряет твой путь.",
+    questgiver = "Добро пожаловать, призванный.",
+    villager = "Добрый день, путник."
+}
+local function PauseLife(c,e,seconds)
+    local life=e.life
+    if not life then return end
+    life.nextAt=os.time()+seconds
+    if life.travel then Stop(c,e) end
+end
+local function LifeTick(c,e,life)
+    local now=os.time()
+    if not c:IsAlive() or c:IsInCombat() then
+        life.travel=nil; life.state="combat"; life.nextAt=now+8
+        return
+    end
+    if e.motion or (e.busyUntil or 0)>now then return end
+    if c:IsRooted() or c:IsCasting() then return end
+
+    if life.travel then
+        local travel=life.travel
+        if Dist(e.anchor,c)>CFG.LEASH or now>=travel.deadline
+            or (travel.point and Dist(travel.point,c)<1.5) then
+            Stop(c,e)
+            life.state="rest"
+            life.nextAt=now+math.random(5,12)
+        else
+            return
+        end
+    end
+    -- Только находящиеся рядом живые дружественные игроки в той же фазе.
+    local nearby=c:GetPlayersInRange(CFG.RANGE,2,1) or {}
+    local nearest,best
+    for _,p in pairs(nearby) do
+        if SameWorld(c,p) and c:IsWithinLoS(p) then
+            local d=c:GetDistance(p)
+            if not best or d<best then nearest,best=p,d end
+        end
+    end
+    if nearest and now>=(life.greetAt or 0) and now>=(life.nextAt or 0) then
+        life.greetAt=now+CFG.LIFE_GREETING
+        life.nextAt=now+12
+        life.state="greeting"
+        c:SetFacingToObject(nearest)
+        c:PerformEmote(EMOTES.wave)
+        Speak(c,c:GetName(),GREETINGS[e.persona] or GREETINGS.villager,false)
+        return
+    end
+    if now<(life.nextAt or 0) then return end
+    if Dist(e.anchor,c)>CFG.LEASH then
+        -- Возврат по навигации, а не телепорт.
+        c:MoveTo(1,e.anchor.x,e.anchor.y,e.anchor.z,true)
+        life.travel={point=e.anchor,deadline=now+30}
+        life.state="returning"
+        return
+    end
+    local ids={}
+    for id,p in pairs(e.points) do
+        if Dist(p,c)>2 then ids[#ids+1]=id end
+    end
+    table.sort(ids)
+    -- Каждый третий цикл — отдых/жест вместо очередного перемещения.
+    life.step=(life.step or 0)+1
+    if life.step%3==0 then
+        life.state="rest"
+        life.nextAt=now+math.random(8,16)
+        c:PerformEmote(EMOTES[({"bow","kneel","point"})[math.random(1,3)]])
+        return
+    end
+    c:SetWalk(true)
+    if #ids>0 then
+        local id=ids[math.random(1,#ids)]
+        local p=e.points[id]
+        c:MoveTo(1,p.x,p.y,p.z,true)
+        life.travel={point=p,deadline=now+30}
+        life.state="walking:"..id
+    elseif Dist(e.anchor,c)>CFG.LIFE_WANDER+2 then
+        c:MoveTo(1,e.anchor.x,e.anchor.y,e.anchor.z,true)
+        life.travel={point=e.anchor,deadline=now+20}
+        life.state="returning"
+    else
+        -- Движок сам подбирает доступные точки в малом радиусе.
+        c:MoveRandom(CFG.LIFE_WANDER)
+        life.travel={deadline=now+math.random(10,18)}
+        life.state="wandering"
+    end
+end
+local function DisableLife(c,e)
+    if not e.life then return end
+    local life=e.life
+    e.life=nil
+    if life.event then c:RemoveEventById(life.event) end
+    if life.travel then Stop(c,e) end
+end
+local function EnableLife(c,e)
+    if e.life then return true end
+    local life={state="idle",nextAt=os.time()+3,greetAt=0,step=0}
+    e.life=life
+    local function Tick(_,_,_,cr)
+        if not cr or npcs[cr:GetGUIDLow()]~=e or e.life~=life then return end
+        local ok,err=pcall(LifeTick,cr,e,life)
+        if not ok then
+            print("[Chronicles] AI life: "..tostring(err))
+            DisableLife(cr,e)
+            return
+        end
+        life.event=cr:RegisterEvent(Tick,CFG.LIFE_TICK,1)
+    end
+    life.event=c:RegisterEvent(Tick,CFG.LIFE_TICK,1)
+    if not life.event then e.life=nil; return false end
+    return true
+end
+
 local function Act(c,p,e,a)
     if type(a)~="table" or not c:IsAlive() or c:IsInCombat() or not p:IsAlive()
         or not SameWorld(c,p) or c:GetDistance(p)>CFG.RANGE then return false end
@@ -178,7 +305,7 @@ local function Act(c,p,e,a)
         c:PerformEmote(EMOTES[a.value]); return true
     end
     if e.motion and e.motion.owner~=p:GetGUIDLow() and p:GetGMRank()<1 then return false end
-    if k=="stop" then Stop(c,e); return true end
+    if k=="stop" then PauseLife(c,e,CFG.LIFE_CHAT_PAUSE); Stop(c,e); return true end
     if c:IsRooted() then return false end
     local point
     if k=="return_home" then point=e.anchor
@@ -193,6 +320,7 @@ local function Act(c,p,e,a)
             point.x,point.y=point.x+x/d*2.5,point.y+y/d*2.5
         end
     else return false end
+    PauseLife(c,e,CFG.LIFE_CHAT_PAUSE)
     Stop(c,e)
     local m={owner=p:GetGUIDLow(),deadline=os.time()+CFG.FOLLOW_TTL,kind=k}
     e.motion=m
@@ -225,7 +353,8 @@ local function ActionPrompt(c,p,e)
         .."Сопровождение до 30 секунд в радиусе 60 ярдов от исходного места. "
         .."NPC: "..c:GetName().."; игрок: "..p:GetName().."; дистанция: "..math.floor(c:GetDistance(p))
         .."; точки: "..(#ids>0 and table.concat(ids,", ") or "нет")
-        .."; движение: "..(e.motion and e.motion.kind or "нет").."."
+        .."; движение: "..(e.motion and e.motion.kind or "нет")
+        .."; автономная жизнь: "..(e.life and e.life.state or "выключена").."."
 end
 local function Decision(text)
     local ok,data=pcall(Chronicles.Json.decode,text)
@@ -356,6 +485,7 @@ local function OnResponse(npcLow, playerLow, convKey, retried, request, expected
             if player:GetGMRank()>0 then Notify(player,"Некорректный ответ AI.") end
             return
         end
+        entry.busyUntil=os.time()+CFG.LIFE_CHAT_PAUSE
         local animated=RunActions(c,player,entry,actions)
         if speech~="" then Speak(c,c:GetName(),speech,not animated) end
     end
@@ -385,6 +515,10 @@ function Ai.Ask(player, c, text)
     if pending[convKey] and now - pending[convKey].time < CFG.PENDING_TTL then return false end
     if lastAsk[playerLow] and now - lastAsk[playerLow] < CFG.COOLDOWN then return false end
     lastAsk[playerLow] = now
+    local entry=npcs[npcLow]
+    if not entry then return false end
+    entry.busyUntil=now+CFG.LIFE_CHAT_PAUSE
+    PauseLife(c,entry,CFG.LIFE_CHAT_PAUSE)
 
     convs[convKey] = convs[convKey] or {}
     local conv = convs[convKey]
@@ -401,14 +535,14 @@ end
 function Ai.Enable(c, personaId)
     if not Persona(personaId) then return false end
     local old=npcs[c:GetGUIDLow()]
-    if old and old.motion then Stop(c,old) end
+    if old then DisableLife(c,old); if old.motion then Stop(c,old) end end
     npcs[c:GetGUIDLow()] = { guid = c:GetGUID(), persona = personaId, anchor=Position(c), points={} }
     return true
 end
 
 function Ai.Disable(c)
     local e=npcs[c:GetGUIDLow()]
-    if e and e.motion then Stop(c,e) end
+    if e then DisableLife(c,e); if e.motion then Stop(c,e) end end
     npcs[c:GetGUIDLow()] = nil
 end
 
@@ -464,6 +598,17 @@ local function OnCommand(_, player, command)
         local n = 0
         for _ in pairs(npcs) do n = n + 1 end
         Notify(player, "«Живых» NPC сейчас: " .. n)
+    elseif sub == "life" then
+        local e=c and npcs[c:GetGUIDLow()]
+        if not e then Notify(player,"Выдели живого NPC (.ai on villager)."); return false end
+        local mode=words[3] or "status"
+        if mode=="on" then
+            Notify(player,EnableLife(c,e) and "Автономная жизнь включена." or "Не удалось запустить таймер.")
+        elseif mode=="off" then
+            DisableLife(c,e); Notify(player,"Автономная жизнь выключена.")
+        elseif mode=="status" then
+            Notify(player,"Жизнь: "..(e.life and e.life.state or "выключена"))
+        else Notify(player,".ai life on|off|status") end
     elseif sub == "action" or sub == "mark" or sub == "points" then
         local e=c and npcs[c:GetGUIDLow()]
         if not e then Notify(player,"Выдели живого NPC (.ai on villager)."); return false end
