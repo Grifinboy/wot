@@ -37,7 +37,7 @@ local PROVIDERS = {
     anthropic = {
         URL = "https://api.anthropic.com/v1/messages",
         MODEL = "claude-haiku-5-5",
-        MAX_TOKENS = 160,
+        MAX_TOKENS = 512,              -- речь + JSON действий
     },
 }
 
@@ -268,6 +268,13 @@ local function BuildBody(persona, history, context)
     end
     for i, m in ipairs(history) do messages[i] = { role = m.role, content = m.content } end
     local body = { model = CFG.MODEL, max_tokens = CFG.MAX_TOKENS, messages = messages }
+    -- Haiku 5.5 включает adaptive thinking по умолчанию; для коротких
+    -- игровых диалогов он расходует бюджет и может не вернуть text.
+    -- Не отправляем этот параметр другим моделям: не все позволяют отключить thinking.
+    if CFG.MODEL == "claude-haiku-5-5" or CFG.MODEL:match("^claude%-haiku%-5%-5%-%d+$") then
+        body.thinking = { type = "disabled" }
+        body.output_config = { effort = "low" }
+    end
     if systemInline then
         messages[1] = { role = "user", content = "[Твоя роль]\n" .. system .. "\n\n[Реплика]\n" .. messages[1].content }
     else
@@ -330,7 +337,12 @@ local function OnResponse(npcLow, playerLow, convKey, retried, request, expected
         local data, jerr = Chronicles.Json.decode(body)
         local text = data and ExtractText(data) or ""
         if text == "" then
-            print("[Chronicles] ИИ: пустой или нечитаемый ответ: " .. tostring(jerr) .. " " .. tostring(body):sub(1, 200))
+            local reason = data and (data.stop_reason or (data.choices and data.choices[1] and data.choices[1].finish_reason)) or "unknown"
+            local usage = data and data.usage or {}
+            print("[Chronicles] ИИ: нет текста; provider=" .. CFG.PROVIDER .. ", model=" .. CFG.MODEL
+                .. ", stop_reason=" .. tostring(reason) .. ", output_tokens="
+                .. tostring(usage.output_tokens or usage.completion_tokens or "?") .. ", json_error=" .. tostring(jerr))
+            if player:GetGMRank() > 0 then Notify(player, "AI не вернул текст (stop_reason: " .. tostring(reason) .. ").") end
             return
         end
         local conv = convs[convKey]
