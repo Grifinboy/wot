@@ -26,7 +26,14 @@ sudo mysql acore_world      < sql/world/02_prologue_forge_of_souls.sql
 ln -s ~/wot/lua/server ~/azerothcore/env/dist/bin/lua_scripts/chronicles
 ```
 
-## 4. Перезапуск
+## 4. Настройки worldserver.conf
+
+```
+SkipCinematics = 2
+```
+Отключает вступительный ролик расы: вместо него пролог, а ролик показывал бы пустое небо, потому что персонаж стартует в Шаттрате.
+
+## 5. Перезапуск
 
 Изменения в шаблонах существ и картах требуют перезапуска worldserver (`server shutdown 1`, затем `./worldserver`).
 Для правок только в Lua хватит команды `reload ale` в консоли worldserver.
