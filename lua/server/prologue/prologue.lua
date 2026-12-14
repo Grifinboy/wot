@@ -50,6 +50,11 @@ local C = {
     RESURRECT_SPELL = 24173, -- заклинание наставницы: воскрешение души в круге
 
     SCENE_DELAY   = 4000, -- пауза после переноса: клиент должен выйти из экрана загрузки
+    -- Речь наставницы: "player" — как игрок через /с (белый текст, облачко),
+    -- "npc" — обычная речь NPC (жёлтый текст в чате, клиент 3.3.5 облачко не рисует)
+    SPEECH = "player",
+    ELDER_NAME = { horde = "Старейшина Тахо", alliance = "Архидруид Лаэлин" },
+    ELDER_LOOK = { horde = { race = 6, gender = 0, class = 7 }, alliance = { race = 4, gender = 1, class = 11 } },
 }
 
 local EV_LOGIN, EV_LOGOUT = 3, 4
@@ -218,9 +223,9 @@ local function BeginScenes(player)
     end
     -- Всё, что делают NPC (реплики, анимации, воскрешение), планируется на них самих в момент появления
     local lines = ELDER[Faction(player)]
-    local elder, members = nil, {}
+    local elder, elderData, members = nil, nil, {}
     local res = Scenes.Spawn(player, PrologueScene(player), C.USE_PHASE and C.PHASE or nil, function(c, e)
-        if e.tag == "elder" and not elder then elder = c else table.insert(members, c) end
+        if e.tag == "elder" and not elder then elder, elderData = c, e else table.insert(members, c) end
     end)
     run.spawns = res.guids
     if #run.spawns == 0 then
@@ -235,7 +240,17 @@ local function BeginScenes(player)
     if C.USE_PHASE then player:SetPhaseMask(C.PHASE, true) end
 
     local function soul() return GetPlayerByGUID(GetPlayerGUID(guidLow)) end
-    local function say(key) return function(c) c:SendUnitSay(lines[key], LANG_UNIVERSAL) end end -- имя NPC переводится сервером
+    local fac = Faction(player)
+    local elderName = (elderData and elderData.name) or C.ELDER_NAME[fac]
+    local function say(key)
+        return function(c)
+            if C.SPEECH == "player" then
+                Scenes.SayAsPlayer(c, lines[key], elderName, C.ELDER_LOOK[fac]) -- белый текст + облачко
+            else
+                c:SendUnitSay(lines[key], LANG_UNIVERSAL)
+            end
+        end
+    end
 
     -- Наставница
     On(elder, 1000,  say("dark1"))                    -- «Ты помнишь свет фар?»
