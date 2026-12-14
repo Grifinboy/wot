@@ -16,7 +16,9 @@ cd ~/wot
 sudo mysql acore_characters < sql/characters/00_chronicles_schema.sql
 sudo mysql acore_world      < sql/world/00_chronicles_schema.sql
 sudo mysql acore_world      < sql/world/01_start_shattrath.sql
-sudo mysql acore_world      < sql/world/02_prologue_forge_of_souls.sql
+sudo mysql acore_world      < sql/world/02_prologue.sql
+# только если раньше применялся старый 02_prologue_forge_of_souls.sql:
+sudo mysql acore_world      < sql/world/03_restore_forge_of_souls.sql
 ```
 
 ## 3. Lua-скрипты
