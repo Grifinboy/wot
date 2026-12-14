@@ -21,7 +21,9 @@
 local C = {
     -- Лунная поляна, святилище Ремула (game_tele ShrineOfRemulos)
     PLACE = { map = 1, x = 7841.73, y = -2209.34, z = 471.118, o = 5.23693 },
-    -- Шаттрат, Терраса Света
+    -- Куда переносит после пролога: точка телепорта с этим именем (сохраняется в игре: .tele add ChroniclesHub
+    -- или вкладка «Телепорт» билдера). Если её нет — Шаттрат, Терраса Света.
+    HUB_TELE = "ChroniclesHub",
     HUB   = { map = 530, x = -1838.16, y = 5301.79, z = -12.428, o = 1.7673 },
 
     -- Личная фаза пролога. Пока выключена: прямая смена фазы игрока в AzerothCore не срабатывает
@@ -198,6 +200,8 @@ end
 ------------------------------------------------------------------------
 -- Сцены
 ------------------------------------------------------------------------
+local HubPoint, OnRebirth -- объявлены ниже
+
 local function BeginScenes(player)
     Cleanup(player)
     local guidLow = player:GetGUIDLow()
@@ -284,19 +288,33 @@ local function BeginScenes(player)
         Cleanup(p)
         if C.USE_PHASE then p:SetPhaseMask(C.PHASE_NORMAL, true) end
         rebirth[p:GetGUIDLow()] = true
-        p:Teleport(C.HUB.map, C.HUB.x, C.HUB.y, C.HUB.z, C.HUB.o)
+        local h = HubPoint()
+        local sameMap = (p:GetMapId() == h.map)
+        p:Teleport(h.map, h.x, h.y, h.z, h.o)
+        if sameMap then After(p, 2000, OnRebirth) end -- на той же карте события смены карты не будет
     end)
 end
 
+-- Точка после пролога: из game_tele (ChroniclesHub), иначе Шаттрат
+HubPoint = function()
+    local q = WorldDBQuery("SELECT map, position_x, position_y, position_z, orientation FROM game_tele WHERE name = '" .. C.HUB_TELE .. "' LIMIT 1")
+    if q then
+        return { map = q:GetUInt32(0), x = q:GetFloat(1), y = q:GetFloat(2), z = q:GetFloat(3), o = q:GetFloat(4) }
+    end
+    return C.HUB
+end
+
 -- Прибытие в Шаттрат
-local function OnRebirth(player)
+OnRebirth = function(player)
     rebirth[player:GetGUIDLow()] = nil
     forceFaction[player:GetGUIDLow()] = nil
     After(player, 2000, function(p)
-        Sys(p, "Местоположение: Шаттрат, Запределье. Да, это не Азерот. Да, мы в курсе.")
+        if p:GetMapId() == 530 then
+            Sys(p, "Местоположение: Запределье. Да, это не Азерот. Да, мы в курсе.")
+        end
     end)
     After(player, 8000, function(p)
-        Sys(p, "Статус: «Призванный». Найдите того, кто ждёт вас на Террасе Света.")
+        Sys(p, "Статус: «Призванный». Найдите того, кто вас ждёт.")
     end)
 end
 
@@ -346,7 +364,7 @@ local function OnMapChange(_, player)
     local target = run_target[guidLow]
     if pending[guidLow] and target and player:GetMapId() == target.map then
         After(player, C.SCENE_DELAY, BeginScenes)
-    elseif rebirth[guidLow] and player:GetMapId() == C.HUB.map then
+    elseif rebirth[guidLow] then
         After(player, 1000, OnRebirth)
     end
 end
