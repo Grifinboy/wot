@@ -43,7 +43,7 @@ local function Later(sec, fn) table.insert(later, { left = sec, fn = fn }) end
 ------------------------------------------------------------------------
 local f = CreateFrame("Frame", "ChroniclesEditorFrame", UIParent)
 f:SetWidth(380)
-f:SetHeight(760)
+f:SetHeight(770)
 f:SetPoint("CENTER", UIParent, "CENTER", 300, 0)
 f:SetFrameStrata("DIALOG")
 f:SetBackdrop({
@@ -461,6 +461,32 @@ bTeleDel = Btn("Удалить точку с этим именем", 200, 22, -5
     Later(1.5, Find)
 end)
 
+Label("|cffffd100Мои координаты|r (выделены — нажми Ctrl+C)", 22, -584, "GameFontNormal")
+local ePos = Edit(330, 22, -604, "")
+ePos:SetScript("OnEditFocusGained", function(self) self:HighlightText() end)
+local posFormat = "plain"
+local lastPos
+local function ShowPos()
+    if not lastPos then return end
+    local p = lastPos
+    local text
+    if posFormat == "lua" then
+        text = string.format("{ map = %s, x = %s, y = %s, z = %s, o = %s }", p.map, p.x, p.y, p.z, p.o)
+    else
+        text = string.format("map %s  x %s  y %s  z %s  o %s  (зона %s)", p.map, p.x, p.y, p.z, p.o, p.zone)
+    end
+    ePos:SetText(text)
+    ePos:SetFocus()
+    ePos:HighlightText()
+end
+Btn("Получить", 90, 20, -628, function() Scene("where") end)
+local bFmt
+bFmt = Btn("Формат: текст", 130, 114, -628, function()
+    posFormat = (posFormat == "plain") and "lua" or "plain"
+    bFmt:SetText(posFormat == "plain" and "Формат: текст" or "Формат: Lua")
+    ShowPos()
+end)
+
 RefreshTele = function()
     teleSummary:SetText(#teles == 0 and "Ничего не найдено" or
         string.format("Найдено: %d%s. Клик по строке — перенестись", #teles, #teles >= 300 and "+ (уточни поиск)" or ""))
@@ -508,6 +534,9 @@ local function OnScn(line)
         state.pending = {}
         if offset >= #state.rows then offset = 0 end
         Refresh()
+    elseif kind == "pos" then
+        lastPos = { map = p[2], x = p[3], y = p[4], z = p[5], o = p[6], zone = p[7] }
+        ShowPos()
     elseif kind == "tele" then
         table.insert(telesPending, { name = p[2], map = p[3], mapName = p[4] or "" })
     elseif kind == "teles" then

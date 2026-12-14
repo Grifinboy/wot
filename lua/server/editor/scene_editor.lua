@@ -36,6 +36,7 @@
 
   Телепорт:
   .scene telelist [фильтр]        точки телепорта сервера (game_tele) для вкладки «Телепорт»
+  .scene where                    твои координаты (для копирования из окна билдера)
 
   Для аддона-билдера (ChroniclesEditor):
   .scene dump                     состояние сцены служебными строками [SCN]...
@@ -364,6 +365,12 @@ function Cmd.play(p, _, args)
     Msg(p, "Показ сцены «" .. d.id .. "» на 60 секунд: NPC " .. n .. ".")
 end
 
+function Cmd.where(p)
+    local zone = p:GetZoneId()
+    p:SendBroadcastMessage(string.format("[SCN]pos~%d~%.3f~%.3f~%.3f~%.3f~%d",
+        p:GetMapId(), p:GetX(), p:GetY(), p:GetZ(), p:GetO(), zone or 0))
+end
+
 local MAP_NAMES = { [0] = "Вост. королевства", [1] = "Калимдор", [530] = "Запределье", [571] = "Нордскол" }
 
 function Cmd.telelist(p, _, args)
@@ -488,7 +495,7 @@ local function OnCommand(_, player, command)
     local guidLow = player:GetGUIDLow()
     local st = edit[guidLow]
     if NEEDS_SCENE[sub] and not st then Msg(player, "Сначала .scene new <id> или .scene edit <id>") return false end
-    if st and st.data.map ~= player:GetMapId() and not ({ new = 1, edit = 1, stop = 1, dump = 1, ls = 1, ["goto"] = 1, remove = 1, play = 1, moveto = 1, copy = 1, telelist = 1 })[sub] then
+    if st and st.data.map ~= player:GetMapId() and not ({ new = 1, edit = 1, stop = 1, dump = 1, ls = 1, ["goto"] = 1, remove = 1, play = 1, moveto = 1, copy = 1, telelist = 1, where = 1 })[sub] then
         Msg(player, "Сцена на карте " .. st.data.map .. ", а ты на " .. player:GetMapId() .. ".") return false
     end
     fn(player, st, args, guidLow)
