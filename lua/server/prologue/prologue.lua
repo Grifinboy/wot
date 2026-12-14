@@ -8,8 +8,11 @@
     Альянс  — ночные эльфы-друиды и Архидруид Лаэлин Зов Луны.
   Старейшина приветствует душу, круг завершает ритуал, душа возрождается в Шаттрате.
 
+  Расстановка круга берётся из сцены lua/server/scenes/prologue_horde.scene / prologue_alliance.scene
+  (собирается в игре редактором .scene). Если файла сцены нет, круг строится автоматически
+  из стандартных NPC игры (тауренов-шаманов и эльфов-друидов), без SQL.
+
   Нужно:
-    sql/world/02_prologue.sql                  (acore_world)
     sql/characters/00_chronicles_schema.sql    (acore_characters)
 
   GM-команда для теста: .prologue  — запустить пролог текущим персонажем заново.
@@ -24,9 +27,11 @@ local C = {
     PHASE        = 1024,  -- личная фаза пролога: обычный мир (фаза 1) не виден и не видит
     PHASE_NORMAL = 1,
 
+    SCENE = { horde = "prologue_horde", alliance = "prologue_alliance" },
+    -- Запасной круг, если файла сцены нет: стандартные NPC игры, внешний вид меняется на лету
     CIRCLE = {
-        horde    = { member = 9100005, elder = 9100006 }, -- шаманы круга, Старейшина Тахо Голос Предков
-        alliance = { member = 9100007, elder = 9100008 }, -- друиды круга, Архидруид Лаэлин Зов Луны
+        horde    = { entry = 3030, displays = { 2123, 2102, 2082, 10180 }, elder = 3816 }, -- таурены-шаманы
+        alliance = { entry = 4217, displays = { 1732, 2250, 2255, 3300 },  elder = 2261 }, -- эльфы-друиды
     },
     CIRCLE_COUNT  = 6,    -- заклинателей в круге (плюс старейшина перед персонажем)
     CIRCLE_RADIUS = 6,
@@ -52,6 +57,7 @@ local SUMMON_MANUAL = 8
 local pending = {}   -- [guidLow] = true: пролог начнётся по прибытии на место
 local rebirth = {}   -- [guidLow] = true: персонаж летит в Шаттрат после пролога
 local runs    = {}   -- [guidLow] = { spawns = {guid...}, elderGuid }
+local run_target = {} -- [guidLow] = точка сцены (карта, координаты), куда переносится персонаж
 
 ------------------------------------------------------------------------
 -- Тексты
@@ -134,18 +140,6 @@ local function Cleanup(player)
     runs[player:GetGUIDLow()] = nil
 end
 
-local function Spawn(player, run, entry, x, y, z, o)
-    local c = player:SpawnCreature(entry, x, y, z, o, SUMMON_MANUAL)
-    if not c then
-        print("[Chronicles] prologue: не удалось создать существо " .. entry ..
-              " (применён ли sql/world/02_prologue.sql и перезапущен ли worldserver?)")
-        return nil
-    end
-    c:SetPhaseMask(C.PHASE, true)
-    table.insert(run.spawns, c:GetGUID())
-    return c
-end
-
 local function EachSpawn(player, fn)
     local run = Run(player)
     if not run then return end
@@ -168,23 +162,34 @@ local function ElderSay(player, key)
     Screen(player, text) -- крупно по центру экрана
 end
 
-local function SpawnCircle(player, run)
-    -- Круг вокруг персонажа: все смотрят в центр и кастуют с поднятыми руками
-    local cx, cy, cz, po = player:GetX(), player:GetY(), player:GetZ(), player:GetO()
+local function DefaultScene(player)
+    -- Круг вокруг точки PLACE: старший прямо перед персонажем, остальные по кругу, все лицом в центр
+    local a = C.PLACE
     local circle = C.CIRCLE[Faction(player)]
-    local function place(entry, angle)
-        local x = cx + math.cos(angle) * C.CIRCLE_RADIUS
-        local y = cy + math.sin(angle) * C.CIRCLE_RADIUS
-        local c = Spawn(player, run, entry, x, y, cz, angle + math.pi)
-        if c then c:EmoteState(C.EMOTE_CHANNEL) end
-        return c
+    local data = { id = "default", map = a.map, anchor = { x = a.x, y = a.y, z = a.z, o = a.o }, npcs = {}, objects = {} }
+    local function add(display, ang, tag, scale)
+        table.insert(data.npcs, {
+            entry = circle.entry, display = display, scale = scale, tag = tag, emote = C.EMOTE_CHANNEL,
+            x = a.x + math.cos(ang) * C.CIRCLE_RADIUS, y = a.y + math.sin(ang) * C.CIRCLE_RADIUS, z = a.z,
+            o = ang + math.pi,
+        })
     end
-    local elder = place(circle.elder, po) -- старейшина прямо перед персонажем
-    if elder then run.elderGuid = elder:GetGUID() end
+    add(circle.elder, a.o, "elder", 1.1)
     for i = 1, C.CIRCLE_COUNT do
-        place(circle.member, po + (2 * math.pi) * i / (C.CIRCLE_COUNT + 1))
+        add(circle.displays[(i - 1) % #circle.displays + 1], a.o + (2 * math.pi) * i / (C.CIRCLE_COUNT + 1))
     end
-    return #run.spawns
+    return data
+end
+
+local function PrologueScene(player)
+    local Scenes = Chronicles and Chronicles.Scenes
+    local id = C.SCENE[Faction(player)]
+    if Scenes and Scenes.Exists(id) then
+        local data, err = Scenes.Load(id)
+        if data and data.anchor then return data end
+        print("[Chronicles] prologue: сцена " .. id .. " не читается: " .. tostring(err))
+    end
+    return DefaultScene(player)
 end
 
 ------------------------------------------------------------------------
@@ -197,10 +202,19 @@ local function BeginScenes(player)
     local run = { spawns = {} }
     runs[guidLow] = run
 
-    -- Сначала круг (в фазе персонажа), потом персонаж и круг уходят в личную фазу
-    if SpawnCircle(player, run) == 0 then
+    -- Круг из сцены (или запасной), сразу в личной фазе; затем туда же переходит персонаж
+    local Scenes = Chronicles and Chronicles.Scenes
+    if not Scenes then
         runs[guidLow] = nil
-        Sys(player, "Ошибка пролога: круг призыва не создан. GM: примените sql/world/02_prologue.sql и перезапустите worldserver.", "glitch")
+        Sys(player, "Ошибка пролога: модуль сцен не загружен (core/scenes.lua).", "glitch")
+        return
+    end
+    local res = Scenes.Spawn(player, PrologueScene(player), C.PHASE)
+    run.spawns = res.guids
+    run.elderGuid = res.tags.elder or res.guids[1]
+    if #run.spawns == 0 then
+        runs[guidLow] = nil
+        Sys(player, "Ошибка пролога: круг призыва не создан, подробности в консоли worldserver.", "glitch")
         return
     end
     player:SetPhaseMask(C.PHASE, true)
@@ -284,19 +298,21 @@ end
 ------------------------------------------------------------------------
 -- Запуск пролога
 ------------------------------------------------------------------------
-local function AtPlace(player)
-    return player:GetMapId() == C.PLACE.map
-        and player:GetDistance(C.PLACE.x, C.PLACE.y, C.PLACE.z) < 30
+local function AtPlace(player, a)
+    return player:GetMapId() == a.map and player:GetDistance(a.x, a.y, a.z) < 30
 end
 
 local function StartPrologue(player)
     local guidLow = player:GetGUIDLow()
     pending[guidLow] = true
     if player:IsDead() then player:ResurrectPlayer(100) end
-    if AtPlace(player) then
+    local scene = PrologueScene(player)
+    local a = { map = scene.map, x = scene.anchor.x, y = scene.anchor.y, z = scene.anchor.z, o = scene.anchor.o }
+    run_target[guidLow] = a
+    if AtPlace(player, a) then
         After(player, 1000, BeginScenes)
     else
-        player:Teleport(C.PLACE.map, C.PLACE.x, C.PLACE.y, C.PLACE.z, C.PLACE.o)
+        player:Teleport(a.map, a.x, a.y, a.z, a.o)
     end
 end
 
@@ -318,7 +334,8 @@ end
 
 local function OnMapChange(_, player)
     local guidLow = player:GetGUIDLow()
-    if pending[guidLow] and player:GetMapId() == C.PLACE.map then
+    local target = run_target[guidLow]
+    if pending[guidLow] and target and player:GetMapId() == target.map then
         After(player, C.SCENE_DELAY, BeginScenes)
     elseif rebirth[guidLow] and player:GetMapId() == C.HUB.map then
         After(player, 1000, OnRebirth)
