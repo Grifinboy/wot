@@ -235,7 +235,7 @@ local function BeginScenes(player)
     if C.USE_PHASE then player:SetPhaseMask(C.PHASE, true) end
 
     local function soul() return GetPlayerByGUID(GetPlayerGUID(guidLow)) end
-    local function say(key) return function(c) c:SendUnitSay(lines[key], LANG_UNIVERSAL) end end
+    local function say(key) return function(c) Scenes.Say(c, lines[key]) end end -- облачко + строка в чате
 
     -- Наставница
     On(elder, 1000,  say("dark1"))                    -- «Ты помнишь свет фар?»

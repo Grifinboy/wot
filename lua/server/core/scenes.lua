@@ -114,6 +114,29 @@ function Scenes.Save(data)
     return true
 end
 
+-- Речь NPC с облачком над головой.
+-- SendUnitSay в mod-ale передаёт самого NPC как адресата реплики, и клиент тогда пишет текст
+-- только в чат, без облачка. Поэтому пакет SMSG_MESSAGECHAT собираем сами — как ядро
+-- (ChatHandler::BuildChatPacket) для обычных NPC: CHAT_MSG_MONSTER_SAY без адресата.
+local SMSG_MESSAGECHAT = 0x096
+local CHAT_MSG_MONSTER_SAY, CHAT_MSG_MONSTER_YELL = 0x0C, 0x0E
+
+function Scenes.Say(c, text, yell)
+    local name = c:GetName() or ""
+    local pkt = CreatePacket(SMSG_MESSAGECHAT, 40 + #name + #text)
+    pkt:WriteUByte(yell and CHAT_MSG_MONSTER_YELL or CHAT_MSG_MONSTER_SAY)
+    pkt:WriteULong(0)              -- язык: всеобщий
+    pkt:WriteGUID(c:GetGUID())     -- кто говорит
+    pkt:WriteULong(0)              -- флаги
+    pkt:WriteULong(#name + 1)
+    pkt:WriteString(name)
+    pkt:WriteGUID(0)               -- адресата нет
+    pkt:WriteULong(#text + 1)
+    pkt:WriteString(text)
+    pkt:WriteUByte(0)              -- chat tag
+    c:SendPacket(pkt)              -- всем игрокам, которые видят NPC
+end
+
 -- Каст NPC: на душу (soul — игрок, для которого играется сцена) или на себя (self).
 -- castEvery > 0 — повторять каждые N секунд, пока NPC существует.
 function Scenes.StartCast(c, e, soul)
