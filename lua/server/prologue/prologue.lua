@@ -24,7 +24,10 @@ local C = {
     -- Шаттрат, Терраса Света
     HUB   = { map = 530, x = -1838.16, y = 5301.79, z = -12.428, o = 1.7673 },
 
-    PHASE        = 1024,  -- личная фаза пролога: обычный мир (фаза 1) не виден и не видит
+    -- Личная фаза пролога. Пока выключена: прямая смена фазы игрока в AzerothCore не срабатывает
+    -- (фазой игрока управляют ауры), и круг становился невидимым. Вернём через ауру фазы.
+    USE_PHASE    = false,
+    PHASE        = 1024,
     PHASE_NORMAL = 1,
 
     SCENE = { horde = "prologue_horde", alliance = "prologue_alliance" },
@@ -158,8 +161,11 @@ local function ElderSay(player, key)
     if not Run(player) then return end
     local text = ELDER[Faction(player)][key]
     local elder = Elder(player)
-    if elder then elder:SendUnitSay(text, LANG_UNIVERSAL) end
-    Screen(player, text) -- крупно по центру экрана
+    if elder then
+        elder:SendUnitSay(text, LANG_UNIVERSAL) -- облачко над головой и строка в чате
+    else
+        Screen(player, text)                    -- запасной вариант, если старшего нет
+    end
 end
 
 local function DefaultScene(player)
@@ -209,7 +215,7 @@ local function BeginScenes(player)
         Sys(player, "Ошибка пролога: модуль сцен не загружен (core/scenes.lua).", "glitch")
         return
     end
-    local res = Scenes.Spawn(player, PrologueScene(player), C.PHASE)
+    local res = Scenes.Spawn(player, PrologueScene(player), C.USE_PHASE and C.PHASE or nil)
     run.spawns = res.guids
     run.elderGuid = res.tags.elder or res.guids[1]
     if #run.spawns == 0 then
@@ -217,7 +223,7 @@ local function BeginScenes(player)
         Sys(player, "Ошибка пролога: круг призыва не создан, подробности в консоли worldserver.", "glitch")
         return
     end
-    player:SetPhaseMask(C.PHASE, true)
+    if C.USE_PHASE then player:SetPhaseMask(C.PHASE, true) end
 
     -- Персонаж: огонёк, «Призрак», обездвижен
     player:SetDisplayId(C.WISP_DISPLAY)
@@ -259,7 +265,7 @@ local function BeginScenes(player)
         Cleanup(p)
         p:RemoveAura(C.ROOT_AURA)
         p:SetRooted(false)
-        p:SetPhaseMask(C.PHASE_NORMAL, true)
+        if C.USE_PHASE then p:SetPhaseMask(C.PHASE_NORMAL, true) end
         rebirth[p:GetGUIDLow()] = true
         p:Teleport(C.HUB.map, C.HUB.x, C.HUB.y, C.HUB.z, C.HUB.o)
     end)
@@ -347,7 +353,7 @@ local function OnLogout(_, player)
     if Run(player) then
         player:RemoveAura(C.ROOT_AURA)
         player:RemoveAura(C.GHOST_AURA)
-        player:SetPhaseMask(C.PHASE_NORMAL, false)
+        if C.USE_PHASE then player:SetPhaseMask(C.PHASE_NORMAL, false) end
     end
     Cleanup(player)
     local guidLow = player:GetGUIDLow()
