@@ -27,6 +27,7 @@
       .ai status         ключ, модель, состояние
       .ai life on|off|status  автономная жизнь выбранного NPC
       .ai life free|local     свободная жизнь / территориальный режим
+      .ai teach [фраза]       обучение через демонстрацию эмоции
       .ai mark <id>      точка прогулок на позиции GM
       .ai points         список точек
 ]]
@@ -329,6 +330,20 @@ local function EnableLife(c,e)
     return true
 end
 
+-- TextEmote IDs are NOT animation IDs. Explicitly map supported visual gestures.
+local TEACH_TEXT={
+    [5]=21,[8]=20,[17]=2,[19]=3,[21]=4,[22]=19,[24]=21,[31]=18,
+    [46]=15,[48]=3,[52]=11,[55]=3,[58]=17,[59]=16,[60]=11,
+    [72]=25,[75]=15,[78]=66,[93]=1,[94]=5,[95]=6,[101]=3,[102]=3
+}
+local TEACH_GESTURES={}
+for _,id in pairs(TEACH_TEXT) do TEACH_GESTURES[id]=true end
+local TEACH_POSES={[0]=true,[1]=true,[3]=true,[8]=true}
+local function ClearPose(c,e)
+    if e.pose=="dance" then c:EmoteState(0)
+    elseif e.pose=="stand" then c:SetStandState(0) end
+    e.pose=nil
+end
 local function Act(c,p,e,a)
     if type(a)~="table" or not c:IsAlive() or c:IsInCombat() or not p:IsAlive()
         or not SameWorld(c,p) or c:GetDistance(p)>CFG.RANGE then return false end
@@ -338,6 +353,24 @@ local function Act(c,p,e,a)
         c:PerformEmote(EMOTES[a.value]); return true
     end
     if e.motion and e.motion.owner~=p:GetGUIDLow() and p:GetGMRank()<1 then return false end
+    if k=="gesture" then
+        if not TEACH_GESTURES[a.value] then return false end
+        c:PerformEmote(a.value); return true
+    end
+    if k=="standstate" or k=="dance_state" then
+        if k=="standstate" and not TEACH_POSES[a.value] then return false end
+        if e.life and e.life.hold and e.life.hold~=p:GetGUIDLow() and p:GetGMRank()<1 then return false end
+        Stop(c,e)
+        ClearPose(c,e)
+        if k=="dance_state" then c:EmoteState(10); e.pose="dance"
+        else c:SetStandState(a.value); if a.value~=0 then e.pose="stand" end end
+        if e.life then
+            e.life.hold=e.pose and p:GetGUIDLow() or nil
+            e.life.state=e.pose and "pose" or "idle"
+            e.life.nextAt=os.time()+CFG.LIFE_CHAT_PAUSE
+        end
+        return true
+    end
     if k=="stop" then
         PauseLife(c,e,CFG.LIFE_CHAT_PAUSE); Stop(c,e)
         if e.life then e.life.hold=p:GetGUIDLow(); e.life.state="waiting" end
@@ -346,7 +379,7 @@ local function Act(c,p,e,a)
     if k=="resume_life" then
         if not e.life then return false end
         if e.life.hold and e.life.hold~=p:GetGUIDLow() and p:GetGMRank()<1 then return false end
-        Stop(c,e); e.life.hold=nil; e.life.nextAt=os.time(); e.busyUntil=0
+        Stop(c,e); ClearPose(c,e); e.life.hold=nil; e.life.nextAt=os.time(); e.busyUntil=0
         return true
     end
     if e.life and e.life.hold and e.life.hold~=p:GetGUIDLow() and p:GetGMRank()<1 then return false end
@@ -361,7 +394,7 @@ local function Act(c,p,e,a)
             local x,y=c:GetX()-point.x,c:GetY()-point.y
             local d=math.sqrt(x*x+y*y)
             if d<3 then
-                Stop(c,e); if e.life then e.life.hold=nil end
+                Stop(c,e); ClearPose(c,e); if e.life then e.life.hold=nil end
                 c:SetFacingToObject(p); return true
             end
             point.x,point.y=point.x+x/d*2.5,point.y+y/d*2.5
@@ -369,6 +402,7 @@ local function Act(c,p,e,a)
     else return false end
     PauseLife(c,e,CFG.LIFE_CHAT_PAUSE)
     Stop(c,e)
+    ClearPose(c,e)
     local deadline=os.time()+CFG.FOLLOW_TTL
     if e.free then
         if k=="follow_player" then deadline=nil else deadline=TravelDeadline(c,point) end
@@ -568,21 +602,24 @@ local function CommandKey(e,p,phrase)
     if not ValidKey(e.memoryKey) or type(phrase)~="string" or #phrase==0 or #phrase>512 or not Experience.Ready() then return nil end
     return "npc_key="..Hex(e.memoryKey).." AND player_guid="..string.format("%u",p).." AND phrase="..Hex(phrase)
 end
-local learnable={follow_player=true,approach_player=true,stop=true,return_home=true,face_player=true,resume_life=true,emote=true,move_to=true}
+local learnable={follow_player=true,approach_player=true,stop=true,return_home=true,face_player=true,resume_life=true,emote=true,move_to=true,gesture=true,standstate=true,dance_state=true}
 local function CleanAction(a)
     if type(a)~="table" or not learnable[a.type] then return nil end
     local out={type=a.type}
     if a.type=="emote" then if not EMOTES[a.value] then return nil end; out.value=a.value end
+    if a.type=="gesture" then if not TEACH_GESTURES[a.value] then return nil end; out.value=a.value end
+    if a.type=="standstate" then if not TEACH_POSES[a.value] then return nil end; out.value=a.value end
     if a.type=="move_to" then if type(a.target)~="string" or not a.target:match("^[a-z][a-z0-9_]*$") or #a.target>32 then return nil end; out.target=a.target end
     return out
 end
 function Experience.SaveCommand(e,p,phrase,a,learned)
-    if not CommandKey(e,p,phrase) then return end
-    a=CleanAction(a); if not a then return end
+    if not CommandKey(e,p,phrase) then return false end
+    a=CleanAction(a); if not a then return false end
     local json=Chronicles.Json.encode(a)
     CharDBExecute("INSERT INTO chronicle_ai_command (npc_key,player_guid,phrase,action_json,learned,uses) VALUES ("..
         Hex(e.memoryKey)..","..string.format("%u",p)..","..Hex(phrase)..","..Hex(json)..","..(learned and "1" or "0")..
         ",1) ON DUPLICATE KEY UPDATE action_json=VALUES(action_json),learned=VALUES(learned),uses=uses+1,last_used=CURRENT_TIMESTAMP(6)")
+    return true
 end
 function Experience.LoadCommand(e,p,phrase)
     local where=CommandKey(e,p,phrase)
@@ -856,8 +893,84 @@ local function DirectAction(player,c,e,text)
     end
     SaveExperience(e,player:GetGUIDLow(),command,action,true)
     ObserveExperience(c,e)
-    if action.reply and action.reply~="" then Speak(c,c:GetName(),action.reply,false) end
+    if action.type~="gesture" and action.type~="standstate" and action.type~="dance_state" and action.reply and action.reply~="" then Speak(c,c:GetName(),action.reply,false) end
     return true
+end
+
+-- GM teaching session: demonstrate first or name the phrase first.
+local teaching={}
+local function TeachTarget(p,t)
+    local c=p:GetSelection()
+    c=c and c:ToCreature()
+    if not c or npcs[c:GetGUIDLow()]~=t.entry or not SameWorld(c,p)
+        or c:GetDistance(p)>CFG.RANGE or not c:IsAlive() or c:IsInCombat() then return nil end
+    return c
+end
+local function FinishTeach(p,t)
+    if not t.phrase or not t.action then return end
+    local low=p:GetGUIDLow()
+    if not TeachTarget(p,t) then teaching[low]=nil; Notify(p,"Урок отменён: выбери того же NPC рядом."); return end
+    local ok,queued=pcall(Experience.SaveCommand,t.entry,low,t.phrase,t.action,true)
+    if ok and queued then
+        teaching[low]=nil
+        Notify(p,"Команда «"..t.phrase.."» отправлена на сохранение в MySQL. Произнеси её в /с для проверки.")
+    else
+        Notify(p,"Не удалось сохранить урок. Проверь MySQL и .ai memory.")
+        if not ok then print("[Chronicles] AI teach: "..tostring(queued)) end
+    end
+end
+local function CaptureTeach(p,t,a)
+    if t.action then return end
+    t.action=CleanAction(a)
+    if not t.action then return end
+    if t.phrase then FinishTeach(p,t)
+    else Notify(p,"Действие записано. Введи .ai teach <фраза> для сохранения."); t.expires=os.time()+30 end
+end
+local function OnTeachEmote(_,p,textEmote)
+    local t=teaching[p:GetGUIDLow()]
+    if not t or t.action or p:GetGMRank()<1 or os.time()>=t.expires then return end
+    if not TeachTarget(p,t) then return end
+    local a
+    if textEmote==86 then a={type="standstate",value=1}
+    elseif textEmote==141 then a={type="standstate",value=0}
+    elseif textEmote==87 or textEmote==61 then a={type="standstate",value=3}
+    elseif textEmote==34 then a={type="dance_state"}
+    elseif TEACH_TEXT[textEmote] then a={type="gesture",value=TEACH_TEXT[textEmote]} end
+    if a then CaptureTeach(p,t,a)
+    else Notify(p,"Эта эмоция пока не поддерживается (text ID "..tostring(textEmote).."). Покажи другую.") end
+end
+local function StartTeach(p,c,phrase)
+    local low=p:GetGUIDLow()
+    if phrase=="cancel" then teaching[low]=nil; Notify(p,"Обучение отменено."); return end
+    local e=c and npcs[c:GetGUIDLow()]
+    if not e or not SameWorld(c,p) or c:GetDistance(p)>CFG.RANGE then
+        Notify(p,"Выдели живого NPC рядом."); return
+    end
+    if not ValidKey(e.memoryKey) then Notify(p,"У NPC нет постоянного ID. .ai on <роль> <id>"); return end
+    if not Experience.Ready(true) then Notify(p,"Нет таблиц памяти. Примени sql/characters/01_ai_memory.sql."); return end
+    if #phrase>512 or DIRECT[phrase] or phrase:match("^иди к точке ") then
+        Notify(p,"Фраза слишком длинная или уже зарезервирована встроенной командой."); return
+    end
+    local old=teaching[low]
+    if old and old.entry==e and old.action and os.time()<old.expires and phrase~="" then
+        old.phrase=phrase; FinishTeach(p,old); return
+    end
+    local t={entry=e,phrase=phrase~="" and phrase or nil,expires=os.time()+30,initialPose=p:GetStandState()}
+    teaching[low]=t
+    Notify(p,"Покажи одну эмоцию или сядь/встань в течение 30 секунд. .ai teach cancel — отмена.")
+    local function Poll(_,_,_,pl)
+        if teaching[low]~=t then return end
+        if os.time()>=t.expires then teaching[low]=nil; Notify(pl,"Время обучения истекло."); return end
+        if pl:GetGMRank()<1 or not TeachTarget(pl,t) then
+            teaching[low]=nil; Notify(pl,"Урок отменён: NPC вне зоны или сменилось выделение."); return
+        end
+        if not t.action then
+            local pose=pl:GetStandState()
+            if pose~=t.initialPose and TEACH_POSES[pose] then CaptureTeach(pl,t,{type="standstate",value=pose}) end
+        end
+        if teaching[low]==t then pl:RegisterEvent(Poll,500,1) end
+    end
+    p:RegisterEvent(Poll,500,1)
 end
 
 function Ai.Ask(player, c, text)
@@ -987,6 +1100,8 @@ local function OnCommand(_, player, command)
         local n = 0
         for _ in pairs(npcs) do n = n + 1 end
         Notify(player, "«Живых» NPC сейчас: " .. n)
+    elseif sub == "teach" then
+        StartTeach(player,c,NormalizeCommand(table.concat(words," ",3)))
     elseif sub == "learn" or sub == "where" or sub == "places" then
         local e=c and npcs[c:GetGUIDLow()]
         if not e then Notify(player,"Выдели живого NPC."); return false end
@@ -1076,5 +1191,7 @@ end
 
 LoadConfig()
 RegisterPlayerEvent(EV_CHAT, OnChat)
+RegisterPlayerEvent(24, OnTeachEmote)
+RegisterPlayerEvent(4, function(_,p) teaching[p:GetGUIDLow()]=nil end)
 RegisterPlayerEvent(EV_COMMAND, OnCommand)
 print("[Chronicles] npc_ai.lua loaded: " .. CFG.PROVIDER .. ", ключ " .. (key and "загружен" or "не найден") .. ", модель " .. CFG.MODEL)
