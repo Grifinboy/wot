@@ -19,7 +19,7 @@ WHERE `map` = 530 AND POW(`position_x` - @cx, 2) + POW(`position_y` - @cy, 2) < 
 
 DELETE FROM `creature`
 WHERE `map` = 530 AND POW(`position_x` - @cx, 2) + POW(`position_y` - @cy, 2) < @r * @r
-  AND `id1` < 9100000;
+  AND `id` < 9100000;
 
 DELETE FROM `gameobject`
 WHERE `map` = 530 AND POW(`position_x` - @cx, 2) + POW(`position_y` - @cy, 2) < @r * @r
