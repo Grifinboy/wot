@@ -28,7 +28,7 @@ DELETE FROM `creature_template_model` WHERE `CreatureID` IN (9100001, 9100002, 9
 DROP TEMPORARY TABLE IF EXISTS `tmp_ct`;
 CREATE TEMPORARY TABLE `tmp_ct` LIKE `creature_template`;
 
--- 9100001: «Голос» для Альянса (видимый шар Света), 9100004: «Голос» для Орды (дух предка)
+-- 9100001: «Голос» для Альянса, 9100004: «Голос» для Орды (оба — видимый шар Света, отличаются подписью)
 -- Основа: Invisible Stalker 15214. Видимые (без флага триггера), не выбираются и не атакуются.
 INSERT INTO `tmp_ct` SELECT * FROM `creature_template` WHERE `entry` = 15214;
 UPDATE `tmp_ct` SET `entry` = 9100001, `name` = 'Голос', `subname` = 'Свет', `AIName` = '', `ScriptName` = '',
@@ -54,13 +54,13 @@ UPDATE `tmp_ct` SET `entry` = 9100003, `name` = 'Расколотая душа',
 INSERT INTO `creature_template` SELECT * FROM `tmp_ct`;
 DROP TEMPORARY TABLE `tmp_ct`;
 
--- Модели: Голос Альянса = шар Света (Razaani Light Orb, 17200), Голос Орды = дух предка (Ancestral Spirit, 3824),
--- души — огоньки: призрачный огонёк (Wisp Ghost Visual, 1825) и большой древний огонёк (Ancient Wisp, 17607, x2)
+-- Модели: Голос у обеих фракций = шар Света (Razaani Light Orb, 17200),
+-- души — огоньки: призрачный огонёк (Wisp Ghost Visual, 1825) и большой древний огонёк (Ancient Wisp, 17607, x1.5)
 INSERT INTO `creature_template_model` (`CreatureID`, `Idx`, `CreatureDisplayID`, `DisplayScale`, `Probability`, `VerifiedBuild`) VALUES
 (9100001, 0, 17200, 1,   1, 0),
-(9100004, 0, 3824,  1,   1, 0),
+(9100004, 0, 17200, 1,   1, 0),
 (9100002, 0, 1825,  1,   1, 0),
-(9100003, 0, 17607, 2,   1, 0);
+(9100003, 0, 17607, 1.5, 1, 0);
 
 -- Убрать возможные аддоны/ауры, унаследованные по entry (у новых entry их нет, но на случай повторного запуска)
 DELETE FROM `creature_template_addon` WHERE `entry` IN (9100001, 9100002, 9100003, 9100004);

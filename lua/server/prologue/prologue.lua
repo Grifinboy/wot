@@ -18,8 +18,8 @@ local C = {
     ENTRY = { x = 4922.86, y = 2175.63, z = 638.734, o = 2.00355 },  -- вход в Кузню Душ
     HUB   = { map = 530, x = -1838.16, y = 5301.79, z = -12.428, o = 1.7673 }, -- Шаттрат, Терраса Света
 
-    NPC_VOICE_ALLIANCE = 9100001, -- шар Света
-    NPC_VOICE_HORDE    = 9100004, -- дух предка
+    NPC_VOICE_ALLIANCE = 9100001, -- шар Света, подпись «Свет»
+    NPC_VOICE_HORDE    = 9100004, -- шар Света, подпись «Предки»
     NPC_SOUL  = 9100002,
     NPC_BOSS  = 9100003,
     NPC_ADAL  = 18481,
@@ -212,7 +212,7 @@ StartBoss = function(player)
     run.stage = 3
 
     Sys(player, "Внимание: обнаружен крупный фрагмент. Рекомендация: не стоять на месте.")
-    local x, y, z, o = Ahead(player, 14)
+    local x, y, z, o = Ahead(player, 10)
     local boss = Spawn(player, run, C.NPC_BOSS, x, y, z, o)
     if not boss then return end
     run.bossGuid = boss:GetGUID()
