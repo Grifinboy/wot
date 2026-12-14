@@ -238,6 +238,8 @@ local function BeginScenes(player)
         print("[Chronicles] prologue: в сцене нет NPC с меткой elder, говорит первый NPC")
     end
     if C.USE_PHASE then player:SetPhaseMask(C.PHASE, true) end
+    -- Наставница «живая»: с ней можно поговорить в /с во время пролога (если задан ключ API)
+    if Chronicles.Ai and not (elderData and elderData.ai) then Chronicles.Ai.Enable(elder, "elder_" .. Faction(player)) end
 
     local function soul() return GetPlayerByGUID(GetPlayerGUID(guidLow)) end
     local fac = Faction(player)

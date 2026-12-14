@@ -54,3 +54,11 @@ SkipCinematics = 2
 ## Аддон-билдер (только для GM)
 
 Скопировать папку `addon/ChroniclesEditor` из репозитория в папку клиента `Interface/AddOns/` (на компьютере, где запускается игра). В игре: `/builder`.
+
+## «Живые» NPC на Claude (по желанию)
+
+Создать ключ API в консоли Anthropic и записать его на сервере в `~/wot/lua/server/ai/key.txt`:
+```
+key=sk-ant-...
+```
+Затем `reload ale` и в игре `.ai status`. Подробности: `docs/ai-npc.md`.

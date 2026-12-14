@@ -80,6 +80,7 @@ local function writeEntity(lines, e, isNpc)
         if e.display then table.insert(parts, "display = " .. e.display) end
         if e.scale and e.scale ~= 1 then table.insert(parts, "scale = " .. num(e.scale)) end
         if e.emote and e.emote ~= 0 then table.insert(parts, "emote = " .. e.emote) end
+        if e.ai then table.insert(parts, "ai = " .. string.format("%q", e.ai)) end
         if e.cast and e.cast ~= 0 then
             table.insert(parts, "cast = " .. e.cast)
             table.insert(parts, "castTarget = " .. string.format("%q", e.castTarget or "soul"))
@@ -213,6 +214,7 @@ function Scenes.ApplyNpc(c, e, phase, soul)
     c:EmoteState(e.emote or 0)
     if phase then c:SetPhaseMask(phase, true) end
     Scenes.StartCast(c, e, soul)
+    if e.ai and Chronicles.Ai then Chronicles.Ai.Enable(c, e.ai) end -- «живой» NPC (роль из ai/personas.lua)
 end
 
 -- owner — игрок, рядом с которым ставится сцена; он же «душа» для кастов на душу.

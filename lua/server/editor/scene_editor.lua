@@ -17,6 +17,7 @@
   .scene scale <n>                размер выбранного NPC
   .scene name <Имя> [; подпись]   имя (и подпись) выбранного NPC — нужен sql/world/04_npc_slots.sql
   .scene cast <spell> [soul|self] [каждые N сек]   каст выбранного NPC; .scene cast 0 — убрать
+  .scene ai <роль|off>            выбранный NPC «живой» (отвечает в /с через Claude), роли: .ai list
   .scene move                     перенести выбранное на твоё место
   .scene face                     развернуть выбранное лицом к тебе
   .scene del                      удалить выбранное
@@ -77,6 +78,7 @@ local function Describe(e, kind, i)
     if e.name then s = s .. " «" .. e.name .. "»" end
     if e.tag then s = s .. " [" .. e.tag .. "]" end
     if kind == "npc" then
+        if e.ai then s = s .. " ИИ:" .. e.ai end
         if e.cast then s = s .. " каст " .. e.cast .. " → " .. (e.castTarget == "self" and "себя" or "душу") ..
             ((e.castEvery or 0) > 0 and (" каждые " .. e.castEvery .. " с") or "") end
         if e.display then s = s .. " модель " .. e.display end
@@ -425,6 +427,19 @@ function Cmd.telelist(p, _, args)
     p:SendBroadcastMessage("[SCN]teles~" .. n)
 end
 
+function Cmd.ai(p, st, args)
+    local e, kind, i = Selected(p, st); if not e then return end
+    if kind ~= "npc" then Msg(p, "Только для NPC.") return end
+    local id = args[1]
+    if not id then Msg(p, "Пример: .scene ai elder_horde (или .scene ai off)") return end
+    if id == "off" then e.ai = nil
+    elseif not (Chronicles.AiPersonas and type(Chronicles.AiPersonas[id]) == "table") then
+        Msg(p, "Нет роли «" .. id .. "». Список: .ai list") return
+    else e.ai = id end
+    Respawn(p, st, i)
+    Msg(p, (e.ai and ("«Живой»: роль " .. e.ai) or "Обычный NPC") .. " — " .. Describe(e, "npc", i))
+end
+
 function Cmd.move(p, st)
     local e, kind, i = Selected(p, st); if not e then return end
     e.x, e.y, e.z, e.o = p:GetX(), p:GetY(), p:GetZ(), p:GetO()
@@ -512,7 +527,7 @@ function Cmd.stop(p, st, _, guidLow)
     Msg(p, "Редактирование закрыто, расставленное убрано.")
 end
 
-local NEEDS_SCENE = { anchor = 1, npc = 1, ring = 1, emoteall = 1, pick = 1, nudge = 1, name = 1, cast = 1, saveas = 1, obj = 1, sel = 1, tag = 1, emote = 1, model = 1,
+local NEEDS_SCENE = { anchor = 1, npc = 1, ring = 1, emoteall = 1, pick = 1, nudge = 1, name = 1, cast = 1, ai = 1, saveas = 1, obj = 1, sel = 1, tag = 1, emote = 1, model = 1,
                       scale = 1, move = 1, face = 1, del = 1, list = 1, save = 1, stop = 1 }
 
 local function OnCommand(_, player, command)
