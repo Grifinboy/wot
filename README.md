@@ -15,7 +15,9 @@
 
 | Документ | О чём |
 |---|---|
-| [docs/concept.md](docs/concept.md) | Сюжет, завязка, пролог, «Система», финал |
+| [docs/concept.md](docs/concept.md) | Идея, завязка, пролог, «Система», финал |
+| [docs/scenario.md](docs/scenario.md) | Сценарий: божества, сквозной сюжет, акты для Альянса и Орды |
+| [docs/scenario-act1.md](docs/scenario-act1.md) | Пролог и акт I подробно: главы, этапы, волны, боссы, реплики |
 | [docs/campaign.md](docs/campaign.md) | Акты, главы, уровни, типы битв |
 | [docs/editor.md](docs/editor.md) | Внутриигровой редактор глав |
 | [docs/tech.md](docs/tech.md) | Техническая основа и ограничения без патча |
