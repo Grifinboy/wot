@@ -136,6 +136,32 @@ function Scenes.Say(c, text, yell)
     c:SendPacket(pkt)              -- всем игрокам, которые видят NPC
 end
 
+-- Речь NPC с облачком. Проверено .scene bubble (вариант 3): MONSTER_SAY от NPC, язык 0, без адресата,
+-- отправленный КАЖДОМУ игроку рядом лично (session->SendPacket) — облачко над NPC появляется.
+-- name — имя в чате («Старейшина Тахо говорит: …»); по умолчанию имя NPC.
+Scenes.BUBBLE_RANGE = 40
+
+function Scenes.SayBubble(c, text, name, yell)
+    name = name or c:GetName() or ""
+    local function build()
+        local pkt = CreatePacket(SMSG_MESSAGECHAT, 40 + #name + #text)
+        pkt:WriteUByte(yell and CHAT_MSG_MONSTER_YELL or CHAT_MSG_MONSTER_SAY)
+        pkt:WriteULong(0)              -- язык: всеобщий
+        pkt:WriteGUID(c:GetGUID())     -- говорит NPC
+        pkt:WriteULong(0)
+        pkt:WriteULong(#name + 1)
+        pkt:WriteString(name)
+        pkt:WriteGUID(0)               -- без адресата
+        pkt:WriteULong(#text + 1)
+        pkt:WriteString(text)
+        pkt:WriteUByte(0)
+        return pkt
+    end
+    for _, pl in ipairs(c:GetPlayersInRange(Scenes.BUBBLE_RANGE, 0, 0) or {}) do
+        pl:SendPacket(build(), true)   -- лично каждому
+    end
+end
+
 -- Речь NPC «как игрок»: белый текст в чате, как у /с: «Старейшина Тахо говорит: …».
 -- Клиент 3.3.5 берёт имя говорящего игрока из своего кэша имён и принимает туда только GUID игроков.
 -- Поэтому реплика идёт от «подставного игрока» — GUID игрока, которого нет на сервере, — а перед ней

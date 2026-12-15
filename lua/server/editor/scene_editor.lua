@@ -40,7 +40,7 @@
   .scene telelist [фильтр]        точки телепорта сервера (game_tele) для вкладки «Телепорт»
   .scene where                    твои координаты (для копирования из окна билдера)
   .scene saytest [текст]          выделенный NPC говорит обычной речью NPC (жёлтой); + его данные
-  .scene say <текст>              выделенный NPC говорит белым «как игрок»: «Имя говорит: …» (как в прологе)
+  .scene say <текст>              выделенный NPC говорит с облачком (как в прологе и у ИИ-NPC)
   .scene bubble                   диагностика облачков: 9 вариантов речи по очереди (каждые 4 с)
 
   Для аддона-билдера (ChroniclesEditor):
@@ -377,7 +377,7 @@ function Cmd.say(p, _, args)
     if not c then Msg(p, "Выдели NPC и повтори: .scene say Текст") return end
     local text = table.concat(args, " ")
     if text == "" then Msg(p, "Пример: .scene say Добро пожаловать, душа!") return end
-    Scenes.SayAsPlayer(c, text, c:GetName())
+    Scenes.SayBubble(c, text, c:GetName())
 end
 
 function Cmd.saytest(p, _, args)

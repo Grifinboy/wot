@@ -66,7 +66,7 @@ local CFG = {
     FREE_STEP = 25,                -- one navigation step, not a territory limit               -- прогулка без заданных точек
     LIFE_GREETING = 90,            -- секунд между приветствиями одного NPC
     LIFE_CHAT_PAUSE = 25,          -- пауза прогулок после общения
-    SPEECH     = "player",         -- "player" — белым, как /с; "npc" — обычная речь NPC
+    SPEECH     = "bubble",         -- "bubble" — облачко над NPC; "player" — белым без облачка; "npc" — штатно ядром
 }
 Ai.CFG = CFG
 
@@ -144,7 +144,9 @@ local function Speak(c, name, text, animate)
     local lines = Chunks(text)
     for i, line in ipairs(lines) do
         local function say(cr)
-            if CFG.SPEECH == "player" and Scenes and Scenes.SayAsPlayer then
+            if CFG.SPEECH == "bubble" and Scenes and Scenes.SayBubble then
+                Scenes.SayBubble(cr, line, name)
+            elseif CFG.SPEECH == "player" and Scenes and Scenes.SayAsPlayer then
                 Scenes.SayAsPlayer(cr, line, name)
             else
                 cr:SendUnitSay(line, 0)

@@ -52,7 +52,7 @@ local C = {
     SCENE_DELAY   = 4000, -- пауза после переноса: клиент должен выйти из экрана загрузки
     -- Речь наставницы: "player" — «как игрок» (белый текст, как /с: «Старейшина Тахо говорит: …»),
     -- "npc" — обычная речь NPC (жёлтая)
-    SPEECH = "player",
+    SPEECH = "bubble", -- "bubble" — облачко над NPC; "player" — белым без облачка; "npc" — штатно ядром
     ELDER_NAME = { horde = "Старейшина Тахо", alliance = "Архидруид Лаэлин" },
     ELDER_LOOK = { horde = { race = 6, gender = 0, class = 7 }, alliance = { race = 4, gender = 1, class = 11 } },
 }
@@ -246,7 +246,9 @@ local function BeginScenes(player)
     local elderName = (elderData and elderData.name) or C.ELDER_NAME[fac]
     local function say(key)
         return function(c)
-            if C.SPEECH == "player" then
+            if C.SPEECH == "bubble" then
+                Scenes.SayBubble(c, lines[key], elderName)
+            elseif C.SPEECH == "player" then
                 Scenes.SayAsPlayer(c, lines[key], elderName, C.ELDER_LOOK[fac]) -- «Имя говорит: …» белым
             else
                 c:SendUnitSay(lines[key], LANG_UNIVERSAL)
