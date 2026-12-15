@@ -505,6 +505,15 @@ function Ch.Stop(run)
     Ch.runs[run.key] = nil
 end
 
+-- Где стоять GM, чтобы смотреть этап: точка из def.stagePoint, иначе cp_<этап>, иначе начало главы
+function Ch.StagePoint(def, pts, stage)
+    if stage then
+        local p = pts[(def.stagePoint or {})[stage] or ""] or pts["cp_" .. stage]
+        if p then return p end
+    end
+    return Ch.StartPos(def)
+end
+
 -- Поднять игрока у контрольной точки этапа
 function Ch.Revive(player, run)
     if not player:IsAlive() then player:ResurrectPlayer(70) end
@@ -587,6 +596,8 @@ local HELP = [==[
 .chapter point <имя> [радиус]  точка на твоём месте (перезаписывает)
 .chapter delpoint <имя>        удалить точку
 .chapter points                точки выбранной главы
+.chapter go [id]               перенестись к началу главы (с любой карты)
+.chapter test <id> [этап]      с любой карты: к главе, запустить, сразу нужный этап
 .chapter goto <имя>            перенестись к точке
 .chapter check [id]            чего не хватает главе (точки, сцена)
 .chapter start [id]            запустить главу в текущем инстансе
@@ -675,7 +686,7 @@ local function OnCommand(_, p, command)
         if sub == "goto" then
             local pt = pts[name]
             if not pt then Msg(p, "Нет точки " .. name) return false end
-            p:Teleport(p:GetMapId(), pt.x, pt.y, pt.z, pt.o or 0)
+            p:Teleport(cur.map, pt.x, pt.y, pt.z, pt.o or 0) -- карта главы: можно прыгнуть из Шаттрата
             return false
         end
         if sub == "delpoint" then pts[name] = nil
@@ -686,6 +697,43 @@ local function OnCommand(_, p, command)
         local ok, err = Ch.SavePoints(cur.id, pts)
         Msg(p, ok and ((sub == "delpoint" and "Удалена " or "Сохранена ") .. name) or ("Ошибка записи: " .. tostring(err)))
         if run and run.def.id == cur.id then run.points = pts end
+    elseif sub == "go" then
+        -- к началу главы (где появляется группа), с любой карты
+        local d = Ch.defs[words[3] or ""] or cur
+        if not d then Msg(p, "Нет главы. .chapter list") return false end
+        editing[low] = d.id
+        local pos = Ch.StartPos(d)
+        if not pos then Msg(p, "У главы нет сцены " .. d.scene .. " и точки start") return false end
+        p:Teleport(d.map, pos.x, pos.y, pos.z, pos.o or 0)
+        Msg(p, "Начало главы " .. (d.title or d.id))
+    elseif sub == "test" then
+        -- Быстрый тест с любой карты: перенос к главе, запуск, при желании сразу нужный этап
+        local d = Ch.defs[words[3] or ""] or cur
+        if not d then Msg(p, "Нет главы. .chapter list") return false end
+        editing[low] = d.id
+        local stage = words[4]
+        if stage and not d.stages[stage] then Msg(p, "Нет этапа " .. stage) return false end
+        local function Go(pl)
+            local r = Ch.RunOf(pl)
+            if r then Ch.Stop(r) end
+            r = Ch.Start(pl, d)
+            if not r then return end
+            if stage and stage ~= (d.start or "start") then
+                for _, g in pairs(r.groups) do r:Despawn(g.guids) end
+                r.groups, r.enemies, r.waits, r.timers = {}, {}, {}, {}
+                r:Stage(stage)
+            end
+            local pt = Ch.StagePoint(d, r.points, stage or d.start)
+            if pt then pl:Teleport(d.map, pt.x, pt.y, pt.z, pt.o or 0) end
+            Msg(pl, "Тест: " .. (d.title or d.id) .. (stage and (", этап " .. stage) or "") .. ". Враги не бьют GM в режиме .gm on — для боя .gm off")
+        end
+        if p:GetMapId() == d.map and p:GetInstanceId() ~= 0 then Go(p) return false end
+        local pos = Ch.StartPos(d)
+        if not pos then Msg(p, "У главы нет сцены " .. d.scene) return false end
+        p:Teleport(d.map, pos.x, pos.y, pos.z, pos.o or 0)
+        p:RegisterEvent(function(_, _, _, pl)
+            if pl and pl:GetMapId() == d.map and pl:GetInstanceId() ~= 0 then Go(pl) end
+        end, 3000, 1)
     elseif sub == "check" then
         local d = Ch.defs[words[3] or ""] or cur or Ch.DefFor(p)
         if d then Check(p, d) else Msg(p, "Нет главы") end
@@ -701,6 +749,8 @@ local function OnCommand(_, p, command)
         for _, g in pairs(run.groups) do run:Despawn(g.guids) end
         run.groups, run.enemies, run.waits, run.timers = {}, {}, {}, {}
         run:Stage(words[3] or run.stage)
+        local pt = Ch.StagePoint(run.def, run.points, run.stage)
+        if pt then p:Teleport(run.def.map, pt.x, pt.y, pt.z, pt.o or 0) end
     elseif sub == "stop" then
         if run then Ch.Stop(run); Msg(p, "Глава остановлена") else Msg(p, "Глава не идёт") end
     elseif sub == "status" then

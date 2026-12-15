@@ -78,6 +78,7 @@ Ch.Register{
         lothar = "где появляется Лотар", cp_palisade = "воскрешение: оборона", cp_retreat = "воскрешение: отход",
     },
     stageOrder = { "clues", "palisade", "boss", "retreat", "finale" },
+    stagePoint = { boss = "cp_palisade", retreat = "cp_palisade", finale = "retreat_end" },
     points = { "clue_spear", "clue_track", "clue_bodies", "south", "horizon", "delane_stand",
                "ambush1", "ambush2", "retreat_end", "lothar", "cp_palisade", "cp_retreat" },
     reward = REWARD,
@@ -199,6 +200,7 @@ Ch.Register{
         orgrim = "где появляется Оргрим", cp_camp = "воскрешение: лагерь",
     },
     stageOrder = { "camp_site", "camp", "boss", "finale" },
+    stagePoint = { boss = "cp_camp", finale = "orgrim" },
     points = { "site_hill", "site_water", "site_ruins", "swamp", "north", "orgrim", "cp_camp" },
     reward = REWARD,
     stages = {

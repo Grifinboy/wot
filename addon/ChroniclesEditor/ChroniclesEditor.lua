@@ -74,7 +74,7 @@ close:SetPoint("TOPRIGHT", f, "TOPRIGHT", -6, -6)
 
 local title = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 title:SetPoint("TOP", f, "TOP", 0, -18)
-title:SetText("Хроники: билдер сцен")
+title:SetText("Хроники: билдер  |cff999999v0.2|r")
 
 local function Page()
     local p = CreateFrame("Frame", nil, f)
@@ -144,7 +144,12 @@ local pages = {}
 local TAB_TITLE = { scenes = "Сцены", edit = "Редактор", tele = "Телепорт", chap = "Главы", route = "Путь" }
 local route = { items = {}, pending = {}, cur = 0, sel = 0, offset = 0 }
 local chap = { list = {}, listPending = {}, id = nil, pts = {}, npcs = {}, scenes = {}, stages = {}, sel = nil }
-local function ChapterDump() Chapter("dump" .. (chap.id and (" " .. chap.id) or "")) end
+local NO_SERVER = "|cffff6060Сервер не ответил. На сервере: cd ~/wot && git pull, затем reload ale.|r"
+local function ChapterDump()
+    chap.waiting = true
+    Chapter("dump" .. (chap.id and (" " .. chap.id) or ""))
+    Later(3, function() if chap.waiting and chap.head then chap.head:SetText(NO_SERVER) end end)
+end
 local function ShowTab(name)
     for k, page in pairs(pages) do
         if k == name then page:Show() else page:Hide() end
@@ -155,7 +160,11 @@ local function ShowTab(name)
     elseif name == "edit" then Scene("dump")
     elseif name == "tele" and #teles == 0 then Scene("telelist")
     elseif name == "chap" then ChapterDump()
-    elseif name == "route" then Send(".route") end
+    elseif name == "route" then
+        route.waiting = true
+        Send(".route")
+        Later(3, function() if route.waiting and route.head then route.head:SetText(NO_SERVER) end end)
+    end
 end
 pages.scenes, pages.edit, pages.tele, pages.chap, pages.route = pScenes, pEdit, pTele, pChap, pRoute
 tabs.route = Btn("Путь", 66, 20, -36, function() ShowTab("route") end, f)
@@ -529,22 +538,28 @@ local function Pool(list, n, w, x0, y, step, onClick)
     end
 end
 Pool(chapBtns, 2, 165, 20, -6, 168, function(id)
+    -- выбрать главу и сразу перенестись к её началу
     chap.id, chap.sel = id, nil
-    ChapterDump()
+    Chapter("go " .. id)
+    Later(1.5, ChapterDump)
 end)
 local chapHead = Label("Глава не выбрана", 22, -34, "GameFontHighlight")
+chap.head = chapHead
 chapHead:SetWidth(336)
 chapHead:SetJustifyH("LEFT")
 local chapState = Label("", 22, -52, "GameFontNormalSmall")
 chapState:SetWidth(336)
 chapState:SetJustifyH("LEFT")
 
-Label("|cffffd100Точки|r  (клик — выбрать)", 22, -74, "GameFontNormal")
+Label("|cffffd100Точки|r  (клик — перенестись)", 22, -74, "GameFontNormal")
 Label("радиус", 236, -78)
 local eRad = Edit(30, 278, -74, "6")
 for i = 1, CHAP_ROWS do
     ptRows[i] = ListRow(pChap, 22, -96 - (i - 1) * 19, function(self)
-        if self.pt then chap.sel = self.pt.name; RefreshChap() end
+        if not self.pt then return end
+        chap.sel = self.pt.name
+        if self.pt.set then Chapter("goto " .. self.pt.name); Later(1.5, ChapterDump) end
+        RefreshChap()
     end)
 end
 local function WithPoint(fn) return function() if chap.sel then fn(chap.sel) end end end
@@ -575,13 +590,13 @@ local scnHint = Label("Новая сцена: сначала встань туд
 scnHint:SetWidth(336)
 scnHint:SetJustifyH("LEFT")
 
-Label("|cffffd100Запуск и проверка|r (в инстансе, лучше с .gm off)", 22, -506, "GameFontNormal")
+Label("|cffffd100Запуск и проверка|r (с любой карты; для боя .gm off)", 22, -506, "GameFontNormal")
 Btn("Проверить", 80, 20, -526, function() Chapter("check" .. (chap.id and (" " .. chap.id) or "")) end)
-Btn("Запустить", 80, 104, -526, function() Chapter("start" .. (chap.id and (" " .. chap.id) or "")); AfterChange() end)
+Btn("Запустить", 80, 104, -526, function() if chap.id then Chapter("test " .. chap.id); Later(4, ChapterDump) end end)
 Btn("Остановить", 85, 188, -526, function() Chapter("stop"); AfterChange() end)
 Btn("Статус", 70, 277, -526, function() Chapter("status"); AfterChange() end)
-Label("Перейти к этапу:", 22, -556)
-Pool(stageBtns, 6, 56, 20, -572, 57, function(st) Chapter("stage " .. st); AfterChange() end)
+Label("Тест с этапа (перенесёт и запустит):", 22, -556)
+Pool(stageBtns, 6, 56, 20, -572, 57, function(st) if chap.id then Chapter("test " .. chap.id .. " " .. st); Later(4, ChapterDump) end end)
 local chapHint = Label("Точки и сцены пишутся в файлы на сервере сразу. Глава сама стартует у игроков; у GM — кнопкой «Запустить».", 22, -604)
 chapHint:SetWidth(336)
 chapHint:SetJustifyH("LEFT")
@@ -641,6 +656,7 @@ local routeRows = {}
 local RefreshRoute
 local routeHead = Label("Все места по порядку сюжета. Клик — выбрать, двойной клик или «Перейти» — перенестись.", 22, -6)
 routeHead:SetWidth(336)
+route.head = routeHead
 routeHead:SetJustifyH("LEFT")
 local function RouteGo(i)
     if not route.items[i] then return end
@@ -741,6 +757,8 @@ local function OnScn(line)
     elseif kind == "rt" then
         table.insert(route.pending, { section = p[3], title = p[4], map = p[5] or "", ok = p[6] == "1", canGo = p[7] == "1", note = p[8] or "" })
     elseif kind == "rtend" then
+        route.waiting = false
+        routeHead:SetText("Все места по порядку сюжета. Клик — выбрать, двойной клик или «Перейти» — перенестись.")
         route.items, route.pending = route.pending, {}
         if route.offset >= #route.items then route.offset = 0 end
         RefreshRoute()
@@ -751,6 +769,7 @@ local function OnScn(line)
     elseif kind == "chl" then
         table.insert(chap.listPending, { id = p[2], title = p[3], team = p[4] })
     elseif kind == "chlend" then
+        chap.waiting = false
         chap.list, chap.listPending = chap.listPending, {}
         RefreshChap()
     elseif kind == "chnone" then
