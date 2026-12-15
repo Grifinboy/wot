@@ -2,11 +2,12 @@
 """Chronicles: local web control for AzerothCore (Linux, Python 3.9+, tmux)."""
 import argparse
 import base64
-import getpass
 import hmac
 import ipaddress
 import json
 import os
+import secrets
+import stat
 import shlex
 import shutil
 import ssl
@@ -22,13 +23,37 @@ LOCKS = {name: threading.Lock() for name in NAMES}
 BIN = None
 PASSWORD = b""
 PORT = 8090
-BIND = "127.0.0.1"
+BIND = "0.0.0.0"
 SCHEME = "http"
+PASSWORD_FILE = Path.home() / ".config/wot-panel/admin.password"
+LAN_NETWORKS = tuple(ipaddress.IPv4Network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "100.64.0.0/10"))
+
+
+def lan_address(value):
+    try:
+        return any(ipaddress.IPv4Address(value) in network for network in LAN_NETWORKS)
+    except ValueError:
+        return False
+
+
+def interface_addresses():
+    addresses = {"127.0.0.1"}
+    result = run(["hostname", "-I"])
+    if result.returncode == 0:
+        for value in result.stdout.split():
+            try:
+                address = ipaddress.IPv4Address(value)
+            except ValueError:
+                continue
+            if SCHEME == "https" or lan_address(str(address)):
+                addresses.add(str(address))
+    return addresses
 
 
 def allowed_hosts():
-    hosts = {f"{BIND}:{PORT}"}
-    if BIND == "127.0.0.1":
+    addresses = interface_addresses() if BIND == "0.0.0.0" else {BIND}
+    hosts = {f"{address}:{PORT}" for address in addresses}
+    if "127.0.0.1" in addresses:
         hosts.add(f"localhost:{PORT}")
     if (SCHEME == "http" and PORT == 80) or (SCHEME == "https" and PORT == 443):
         hosts.update({host.rsplit(":", 1)[0] for host in list(hosts)})
@@ -37,6 +62,27 @@ def allowed_hosts():
 
 class PanelError(Exception):
     pass
+
+
+def load_password(path):
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    except FileExistsError:
+        pass
+    else:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write(secrets.token_urlsafe(24) + "\n")
+        print(f"Создан файл пароля: {path}", flush=True)
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "r", encoding="utf-8") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise PanelError(f"Файл пароля должен принадлежать текущему пользователю и иметь права 600: {path}")
+        password = stream.read(1025).rstrip("\r\n")
+    if not 12 <= len(password) <= 256 or not all(char.isprintable() for char in password):
+        raise PanelError("Пароль в файле должен содержать 12–256 печатных символов")
+    return password.encode("utf-8")
 
 
 def run(args, timeout=8):
@@ -295,6 +341,9 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(content)
 
     def authorized(self):
+        if SCHEME == "http" and not lan_address(self.client_address[0]):
+            self.response(403, {"error": "HTTP доступен только из локальной сети/VPN"})
+            return False
         if self.headers.get("Host") not in allowed_hosts():
             self.response(403, {"error": "Недопустимый Host"})
             return False
@@ -359,14 +408,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin", type=Path, default=Path.home() / "azerothcore/env/dist/bin")
     parser.add_argument("--port", type=int, default=8090)
-    parser.add_argument("--bind", default="127.0.0.1", help="Concrete IPv4 address of the server")
+    parser.add_argument("--bind", default="0.0.0.0", help="IPv4 address (default: all interfaces; HTTP LAN only)")
     parser.add_argument("--tls-cert", type=Path, help="PEM TLS certificate (with chain if needed)")
     parser.add_argument("--tls-key", type=Path, help="PEM TLS private key")
     args = parser.parse_args()
     try:
         address = ipaddress.IPv4Address(args.bind)
-        if address.is_unspecified or address.is_multicast or address.is_reserved:
-            raise ValueError("Specify a concrete unicast IPv4 address")
+        if address.is_multicast or address.is_reserved:
+            raise ValueError("Specify an IPv4 address or 0.0.0.0")
     except ValueError as exc:
         parser.error(str(exc))
     if not 1 <= args.port <= 65535:
@@ -386,18 +435,20 @@ def main():
     if not BIN.is_dir():
         parser.error("Каталог AzerothCore не найден: " + str(BIN))
     PORT = args.port
-    password = os.environ.get("WOT_PANEL_PASSWORD") or getpass.getpass("Пароль панели (admin): ")
-    if len(password) < 12:
-        parser.error("Пароль должен содержать минимум 12 символов")
-    PASSWORD = password.encode("utf-8")
-    os.environ.pop("WOT_PANEL_PASSWORD", None)
-    server = ThreadingHTTPServer((BIND, PORT), Handler)
+    try:
+        PASSWORD = load_password(PASSWORD_FILE)
+        server = ThreadingHTTPServer((BIND, PORT), Handler)
+    except (OSError, UnicodeError, PanelError) as exc:
+        parser.exit(1, f"Ошибка запуска панели: {exc}\n")
     if args.tls_cert:
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.minimum_version = ssl.TLSVersion.TLSv1_2
         context.load_cert_chain(str(args.tls_cert), str(args.tls_key))
         server.socket = context.wrap_socket(server.socket, server_side=True)
-    print(f"Панель: {SCHEME}://{BIND}:{PORT} (admin)", flush=True)
+    addresses = interface_addresses() if BIND == "0.0.0.0" else {BIND}
+    for host in sorted(addresses):
+        print(f"Панель: {SCHEME}://{host}:{PORT} (admin)", flush=True)
+    print(f"Пароль: {PASSWORD_FILE}", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
