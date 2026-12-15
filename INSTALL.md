@@ -50,6 +50,11 @@ sudo mysql --default-character-set=utf8mb4 acore_world < sql/world/10_chapter1.s
 ```
 После перезапуска worldserver главу нужно расставить в игре (сцены и точки): [docs/chapters.md](docs/chapters.md).
 
+Метки заданий на карте Шаттрата (сдать «Голос наару» и «Начало начал» у А'дала). Применять после того, как А'дал поставлен (`.npc add 9100011`), затем перезапустить worldserver:
+```bash
+sudo mysql --default-character-set=utf8mb4 acore_world < sql/world/11_quest_poi.sql
+```
+
 ## 3. Lua-скрипты
 
 Папка `lua/server` подключается к серверу ссылкой, поэтому после `git pull` достаточно `reload ale`:
