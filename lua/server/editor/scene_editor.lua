@@ -41,6 +41,7 @@
   .scene where                    твои координаты (для копирования из окна билдера)
   .scene saytest [текст]          выделенный NPC говорит обычной речью NPC (жёлтой); + его данные
   .scene say <текст>              выделенный NPC говорит белым «как игрок»: «Имя говорит: …» (как в прологе)
+  .scene bubble                   диагностика облачков: 9 вариантов речи по очереди (каждые 4 с)
 
   Для аддона-билдера (ChroniclesEditor):
   .scene dump                     состояние сцены служебными строками [SCN]...
@@ -391,6 +392,60 @@ function Cmd.saytest(p, _, args)
     c:SendUnitSay(text, 0)
 end
 
+-- Диагностика облачков: шлём ТОЛЬКО себе разные варианты SMSG_MESSAGECHAT и смотрим, над чем появится облачко.
+local BUBBLE_GAP = 4000
+local function ChatPkt(chatType, lang, sender, senderName, receiver, text)
+    local pkt = CreatePacket(0x096, 64 + #senderName + #text)
+    pkt:WriteUByte(chatType)
+    pkt:WriteULong(lang)
+    pkt:WriteGUID(sender)
+    pkt:WriteULong(0)
+    if chatType >= 0x0C and chatType <= 0x10 then -- MONSTER_SAY/PARTY/YELL/WHISPER/EMOTE
+        pkt:WriteULong(#senderName + 1)
+        pkt:WriteString(senderName)
+    end
+    pkt:WriteGUID(receiver or 0)
+    pkt:WriteULong(#text + 1)
+    pkt:WriteString(text)
+    pkt:WriteUByte(0)
+    return pkt
+end
+
+function Cmd.bubble(p)
+    local t = p:GetSelection()
+    local c = t and t:ToCreature()
+    if not c then Msg(p, "Выдели NPC рядом (5–10 м, в кадре) и повтори .scene bubble") return end
+    local cg, cn = c:GetGUID(), c:GetName() or "NPC"
+    local pg, pn = p:GetGUID(), p:GetName()
+    local myLang = (p:GetTeam() == 1) and 1 or 7 -- орочий / всеобщий (как у /с)
+    local SAY, MSAY, MPARTY, MYELL = 0x01, 0x0C, 0x0D, 0x0E
+    local tests = {
+        { "ты: SAY (контроль)",                  function() return ChatPkt(SAY,   0, pg, "", pg, "1 — облачко над тобой?") end },
+        { "ты: MONSTER_SAY",                     function() return ChatPkt(MSAY,  0, pg, pn, 0,  "2 — облачко над тобой?") end },
+        { "NPC: MONSTER_SAY, язык 0",            function() return ChatPkt(MSAY,  0, cg, cn, 0,  "3 — облачко над NPC?") end },
+        { "NPC: MONSTER_SAY, адресат = ты",      function() return ChatPkt(MSAY,  0, cg, cn, pg, "4 — облачко над NPC?") end },
+        { "NPC: MONSTER_SAY, язык фракции",      function() return ChatPkt(MSAY, myLang, cg, cn, 0, "5 — облачко над NPC?") end },
+        { "NPC: MONSTER_YELL",                   function() return ChatPkt(MYELL, 0, cg, cn, 0,  "6 — облачко над NPC?") end },
+        { "NPC: SAY как игрок",                  function() return ChatPkt(SAY,   0, cg, "", cg, "7 — облачко над NPC?") end },
+        { "NPC: MONSTER_PARTY",                  function() return ChatPkt(MPARTY,0, cg, cn, 0,  "8 — облачко над NPC?") end },
+    }
+    Msg(p, "Смотри на NPC и на себя. Запиши номера, у которых БЫЛО облачко. Всего 9, каждые 4 с.")
+    for i, tst in ipairs(tests) do
+        p:RegisterEvent(function(_, _, _, pl)
+            if not pl then return end
+            Msg(pl, i .. ") " .. tst[1])
+            pl:SendPacket(tst[2](), true)
+        end, BUBBLE_GAP * i, 1)
+    end
+    p:RegisterEvent(function(_, _, _, pl)
+        if not pl then return end
+        local cr = pl:GetMap():GetWorldObject(cg)
+        Msg(pl, "9) NPC: штатная речь ядра (Say)")
+        if cr then cr:ToCreature():SendUnitSay("9 — облачко над NPC?", 0) end
+        pl:RegisterEvent(function(_, _, _, p2) if p2 then Msg(p2, "Готово. Пришли номера с облачком.") end end, BUBBLE_GAP, 1)
+    end, BUBBLE_GAP * (#tests + 1), 1)
+end
+
 function Cmd.clear(p, st, args, guidLow)
     local r = tonumber(args[1]) or 60
     local n = 0
@@ -547,7 +602,7 @@ local function OnCommand(_, player, command)
     local guidLow = player:GetGUIDLow()
     local st = edit[guidLow]
     if NEEDS_SCENE[sub] and not st then Msg(player, "Сначала .scene new <id> или .scene edit <id>") return false end
-    if st and st.data.map ~= player:GetMapId() and not ({ new = 1, edit = 1, stop = 1, dump = 1, ls = 1, ["goto"] = 1, remove = 1, play = 1, moveto = 1, copy = 1, telelist = 1, where = 1, saytest = 1, say = 1, clear = 1 })[sub] then
+    if st and st.data.map ~= player:GetMapId() and not ({ new = 1, edit = 1, stop = 1, dump = 1, ls = 1, ["goto"] = 1, remove = 1, play = 1, moveto = 1, copy = 1, telelist = 1, where = 1, saytest = 1, say = 1, clear = 1, bubble = 1 })[sub] then
         Msg(player, "Сцена на карте " .. st.data.map .. ", а ты на " .. player:GetMapId() .. ".") return false
     end
     fn(player, st, args, guidLow)
