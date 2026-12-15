@@ -4,10 +4,12 @@ import argparse
 import base64
 import getpass
 import hmac
+import ipaddress
 import json
 import os
 import shlex
 import shutil
+import ssl
 import subprocess
 import threading
 import time
@@ -20,6 +22,17 @@ LOCKS = {name: threading.Lock() for name in NAMES}
 BIN = None
 PASSWORD = b""
 PORT = 8090
+BIND = "127.0.0.1"
+SCHEME = "http"
+
+
+def allowed_hosts():
+    hosts = {f"{BIND}:{PORT}"}
+    if BIND == "127.0.0.1":
+        hosts.add(f"localhost:{PORT}")
+    if (SCHEME == "http" and PORT == 80) or (SCHEME == "https" and PORT == 443):
+        hosts.update({host.rsplit(":", 1)[0] for host in list(hosts)})
+    return hosts
 
 
 class PanelError(Exception):
@@ -282,7 +295,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(content)
 
     def authorized(self):
-        if self.headers.get("Host") not in ("127.0.0.1:%d" % PORT, "localhost:%d" % PORT):
+        if self.headers.get("Host") not in allowed_hosts():
             self.response(403, {"error": "Недопустимый Host"})
             return False
         supplied = self.headers.get("Authorization", "")
@@ -321,7 +334,7 @@ class Handler(BaseHTTPRequestHandler):
             self.response(403, {"error": "Недопустимый запрос"})
             return
         origin = self.headers.get("Origin")
-        if origin and origin not in ("http://127.0.0.1:%d" % PORT, "http://localhost:%d" % PORT):
+        if origin and origin not in {f"{SCHEME}://{host}" for host in allowed_hosts()}:
             self.response(403, {"error": "Недопустимый Origin"})
             return
         try:
@@ -342,11 +355,28 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    global BIN, PASSWORD, PORT
+    global BIN, PASSWORD, PORT, BIND, SCHEME
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin", type=Path, default=Path.home() / "azerothcore/env/dist/bin")
     parser.add_argument("--port", type=int, default=8090)
+    parser.add_argument("--bind", default="127.0.0.1", help="Concrete IPv4 address of the server")
+    parser.add_argument("--tls-cert", type=Path, help="PEM TLS certificate (with chain if needed)")
+    parser.add_argument("--tls-key", type=Path, help="PEM TLS private key")
     args = parser.parse_args()
+    try:
+        address = ipaddress.IPv4Address(args.bind)
+        if address.is_unspecified or address.is_multicast or address.is_reserved:
+            raise ValueError("Specify a concrete unicast IPv4 address")
+    except ValueError as exc:
+        parser.error(str(exc))
+    if not 1 <= args.port <= 65535:
+        parser.error("Port must be between 1 and 65535")
+    if bool(args.tls_cert) != bool(args.tls_key):
+        parser.error("--tls-cert and --tls-key must be used together")
+    BIND = str(address)
+    SCHEME = "https" if args.tls_cert else "http"
+    if not address.is_loopback and SCHEME == "http":
+        print("WARNING: HTTP exposes credentials to network observers; use a trusted LAN/VPN or TLS.", flush=True)
     if os.geteuid() == 0:
         parser.error("Запускайте от обычного пользователя AzerothCore, не root")
     for program in ("tmux", "pgrep"):
@@ -361,8 +391,13 @@ def main():
         parser.error("Пароль должен содержать минимум 12 символов")
     PASSWORD = password.encode("utf-8")
     os.environ.pop("WOT_PANEL_PASSWORD", None)
-    server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
-    print("Панель: http://127.0.0.1:%d (admin)" % PORT, flush=True)
+    server = ThreadingHTTPServer((BIND, PORT), Handler)
+    if args.tls_cert:
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
+        context.load_cert_chain(str(args.tls_cert), str(args.tls_key))
+        server.socket = context.wrap_socket(server.socket, server_side=True)
+    print(f"Панель: {SCHEME}://{BIND}:{PORT} (admin)", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
