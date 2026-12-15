@@ -32,13 +32,15 @@ sudo mysql --default-character-set=utf8mb4 acore_world < sql/world/04_npc_slots.
 sudo mysql --default-character-set=utf8mb4 acore_world < sql/world/05_empty_shattrath.sql
 ```
 
-Хранитель Хроник, квест «Начало начал» и вход в Чёрные топи с 1-го уровня; пустые Чёрные топи под главу 1
-(вернуть всё как было — `09_restore_black_morass.sql`):
+Начало пути в Шаттрате: проводницы фракций, наару А'дал, квесты «Голос наару» и «Начало начал», порталы;
+вход в Чёрные топи с 1-го уровня и пустые Чёрные топи под главу 1 (вернуть как было — `09_restore_black_morass.sql`):
 ```bash
-sudo mysql --default-character-set=utf8mb4 acore_world < sql/world/07_keeper_quest.sql
+sudo mysql --default-character-set=utf8mb4 acore_world < sql/world/07_shattrath_start.sql
 sudo mysql --default-character-set=utf8mb4 acore_world < sql/world/08_empty_black_morass.sql
 ```
-После перезапуска worldserver поставь Хранителя в Шаттрате: встань на место и введи `.npc add 9100010`.
+После перезапуска worldserver расставь NPC в Шаттрате: встань на место, повернись как нужно и введи
+`.npc add 9100011` (А'дал, вокруг него появится кольцо порталов радиусом 14 м), `.npc add 9100020` (Селария, Орда),
+`.npc add 9100021` (Келиара, Альянс).
 
 ## 3. Lua-скрипты
 
