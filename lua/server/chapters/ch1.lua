@@ -84,6 +84,8 @@ Ch.Register{
     onRestart = function(r) if r.horizon then r:Despawn(r.horizon); r.horizon = nil end end,
     stages = {
         clues = function(r)
+            -- тела пропавшего дозора у третьего следа
+            for _, c in ipairs(r:Spawn(N.scout, "clue_bodies", { count = 2, spread = 3 })) do c:Kill(c, false) end
             r:Lines({
                 { "delane", "Вас прислали из столицы? Хорошо. Мне нужны глаза.", 2 },
                 { "delane", "Три дня назад в этих топях пропал мой дозор. Никто не вернулся." },

@@ -200,15 +200,36 @@ function Run:OnHealth(c, pct, fn)
 end
 
 -- Создать существо у точки (или по координатам {x,y,z,o})
+-- Высота земли рядом с z (если карта знает её и она близко), иначе z как есть
+local function Ground(map, x, y, z)
+    local h = map and map:GetHeight(x, y)
+    if h and math.abs(h - z) <= 8 then return h + 0.1 end
+    return z
+end
+Ch.Ground = Ground
+
 local function Around(run, p, spread, i, n)
-    if not spread or spread <= 0 or n <= 1 then return p.x, p.y, p.z end
-    local a = (i / n) * 2 * math.pi + math.random() * 0.5
-    local d = spread * (0.5 + math.random() * 0.5)
-    local x, y = p.x + math.cos(a) * d, p.y + math.sin(a) * d
-    local m = run:Map()
-    local z = m and m:GetHeight(x, y)
-    if not z or math.abs(z - p.z) > 6 then z = p.z end
-    return x, y, z
+    local x, y = p.x, p.y
+    if spread and spread > 0 and n > 1 then
+        local a = (i / n) * 2 * math.pi + math.random() * 0.5
+        local d = spread * (0.5 + math.random() * 0.5)
+        x, y = p.x + math.cos(a) * d, p.y + math.sin(a) * d
+    end
+    return x, y, Ground(run:Map(), x, y, p.z)
+end
+
+-- Копия сцены, где NPC и объекты стоят на земле (черновые расстановки могут быть чуть выше/ниже)
+local function Grounded(data, map)
+    local out = { id = data.id, map = data.map, anchor = data.anchor, npcs = {}, objects = {} }
+    for _, list in ipairs({ "npcs", "objects" }) do
+        for _, e in ipairs(data[list] or {}) do
+            local c = {}
+            for k, v in pairs(e) do c[k] = v end
+            c.z = Ground(map, c.x, c.y, c.z)
+            table.insert(out[list], c)
+        end
+    end
+    return out
 end
 
 function Run:Spawn(entry, where, opts)
@@ -263,7 +284,7 @@ end
 function Run:SpawnScene(id)
     local S = Chronicles.Scenes
     if not (S and S.Exists(id)) then return self:Warn("нет сцены " .. id .. " (.scene new " .. id .. ")") end
-    local data = S.Load(id)
+    local data = Grounded(S.Load(id), self:Map())
     local res = S.Spawn(self.anchorObj, data, nil, function(c, e) self:SetupNpc(c, e) end)
     for _, g in ipairs(res.guids) do table.insert(self.sceneGuids, g) end
 end
@@ -466,7 +487,7 @@ function Ch.Start(player, def)
     -- Сцена главы: союзники, декорации
     local S = Chronicles.Scenes
     if S and S.Exists(def.scene) then
-        local res = S.Spawn(anchor, S.Load(def.scene), nil, function(c, e) run:SetupNpc(c, e) end)
+        local res = S.Spawn(anchor, Grounded(S.Load(def.scene), anchor:GetMap()), nil, function(c, e) run:SetupNpc(c, e) end)
         run.sceneGuids = res.guids
     else
         run:Warn("нет сцены " .. def.scene .. " — союзники не расставлены (.scene new " .. def.scene .. ")")
