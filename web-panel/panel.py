@@ -261,6 +261,14 @@ def git(*args, timeout=30):
     return run(["git", "-C", str(REPO), *args], timeout=timeout, env=env)
 
 
+def repo_info():
+    if REPO is None or not (REPO / ".git").exists():
+        raise PanelError("Репозиторий не найден: " + str(REPO))
+    branch = git("rev-parse", "--abbrev-ref", "HEAD").stdout.strip() or "?"
+    head = git("log", "-1", "--date=format:%d.%m %H:%M", "--format=%h · %cd · %s").stdout.strip()
+    return {"branch": branch, "head": head or "нет коммитов"}
+
+
 def update_repo():
     if REPO is None or not (REPO / ".git").exists():
         raise PanelError("Репозиторий не найден: " + str(REPO))
@@ -406,14 +414,20 @@ pre{height:440px;overflow:auto;background:#0d1014;border:1px solid #303845;paddi
 input{flex:1;min-width:160px;background:#14171c}.message{min-height:24px;margin:10px 0;color:#c4d7f5;white-space:pre-wrap}.error{color:#ffabab}
 pre.term{white-space:pre;overflow-wrap:normal;outline:none;cursor:text}pre.term:focus{border-color:#84aefb}.cur{background:#cdd7e2;color:#0d1014}
 .hidden{display:none!important}
+.cards .buttons{flex-wrap:nowrap}.cards button{padding:7px 10px;font-size:14px;white-space:nowrap}
+.pill{font-size:13px;padding:5px 12px;border-radius:999px;border:1px solid #303845;background:#1d222a;color:#9da7b6;white-space:nowrap}.pill.ok{color:#72d49a;border-color:#2f5a42}.pill.bad{color:#f09292;border-color:#6a3434}
+.repo-info{margin-top:10px;font-size:13px;color:#9da7b6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 @media(max-width:600px){main{padding:16px}pre{height:55vh}}
 </style></head><body><main>
-<header><div><h1>Хроники Азерота</h1><small>Управление игровым сервером</small></div><div class="buttons"><button id="update" title="git pull в ~/wot и reload ale">⟳ Обновить из git + reload ale</button><small id="connection">Подключение…</small></div></header>
+<header><div><h1>Хроники Азерота</h1><small>Управление игровым сервером</small></div><span id="connection" class="pill">Подключение…</span></header>
 <div class="cards">
 <section><h2>AuthServer <span class="status" id="authserver-state">—</span></h2><div class="buttons" data-server="authserver">
 <button class="start" data-op="start">▶ Запуск</button><button class="stop" data-op="stop">■ Стоп</button><button data-op="restart">↻ Перезапуск</button></div></section>
 <section><h2>WorldServer <span class="status" id="worldserver-state">—</span></h2><div class="buttons" data-server="worldserver">
 <button class="start" data-op="start">▶ Запуск</button><button class="stop" data-op="stop">■ Стоп</button><button data-op="restart">↻ Перезапуск</button></div></section>
+<section><h2>Проект <span class="status" id="repo-branch">~/wot</span></h2><div class="buttons">
+<button id="update" title="git pull в репозитории проекта и reload ale">⟳ Обновить из git + reload ale</button></div>
+<div class="repo-info" id="repo-info">—</div></section>
 </div>
 <section><h2>Консоль</h2><div class="tabs">
 <button data-tab="worldserver" class="active">WorldServer</button><button data-tab="authserver">AuthServer</button><button data-tab="terminal">Терминал</button>
@@ -450,12 +464,12 @@ async function refresh(){
   if(polling)return;polling=true;const tab=selected;
   try{
     const data=await request("/api/status?server="+(tab==="terminal"?"worldserver":tab));states=data.states;
-    $("connection").textContent="Подключено";render();
+    $("connection").textContent="Подключено";$("connection").className="pill ok";render();
     if(tab===selected&&tab!=="terminal"&&$("console").textContent!==data.console){
       $("console").textContent=data.console;
       if(follow)$("console").scrollTop=$("console").scrollHeight;
     }
-  }catch(e){$("connection").textContent="Нет связи";states={};render();message(e.message,true);}
+  }catch(e){$("connection").textContent="Нет связи";$("connection").className="pill bad";states={};render();message(e.message,true);}
   finally{polling=false;}
 }
 async function operate(name,op,command){
@@ -528,12 +542,17 @@ $("termreset").onclick=async()=>{if(!confirm("Закрыть текущий те
   try{await request("/api/terminal/reset",{});lastScreen="";termRefresh();$("console").focus();}catch(e){message(e.message,true);}};
 setInterval(termRefresh,400);
 // --- Обновление из git ---
+async function repoInfo(){
+  try{const d=await request("/api/repo");$("repo-branch").textContent=d.branch;$("repo-info").textContent=d.head;$("repo-info").title=d.head;}
+  catch(e){$("repo-info").textContent=e.message;}
+}
 $("update").onclick=async()=>{
   if(!confirm("Выполнить git pull в репозитории проекта и reload ale?"))return;
   $("update").disabled=true;message("Обновление…");
   try{const d=await request("/api/update",{});message(d.message);}catch(e){message(e.message,true);}
-  finally{$("update").disabled=false;}
+  finally{$("update").disabled=false;repoInfo();}
 };
+repoInfo();
 $("follow").onclick=()=>{follow=!follow;$("follow").classList.toggle("active",follow);};
 $("command").onsubmit=e=>{e.preventDefault();
   if(selected==="terminal"){const v=$("input").value;$("input").value="";if(v)pushKey({t:v});pushKey({k:"Enter"});return;}
@@ -595,6 +614,12 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 self.response(200, {"states": {n: state(n) for n in NAMES},
                                     "console": console(self.path[len(prefix):])})
+            except PanelError as exc:
+                self.response(503, {"error": str(exc)})
+            return
+        if self.path == "/api/repo":
+            try:
+                self.response(200, repo_info())
             except PanelError as exc:
                 self.response(503, {"error": str(exc)})
             return
