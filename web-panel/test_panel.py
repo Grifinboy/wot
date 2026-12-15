@@ -47,5 +47,32 @@ class PaneTests(unittest.TestCase):
                 panel.pane("worldserver")
 
 
+class TerminalInputTests(unittest.TestCase):
+    def setUp(self):
+        self.sent = []
+        patcher = patch.object(panel, "tmux", side_effect=lambda *a, **k: self.sent.append(a) or subprocess.CompletedProcess([], 0, "", ""))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_text_and_keys_are_batched(self):
+        panel.terminal_send([{"t": "ls"}, {"t": " -la"}, {"k": "Enter"}, {"k": "C-c"}])
+        sends = [a for a in self.sent if a[0] == "send-keys"]
+        self.assertEqual(sends[0][-1], "ls -la")
+        self.assertEqual(sends[1][-2:], ("Enter", "C-c"))
+
+    def test_unknown_key_rejected(self):
+        with self.assertRaises(panel.PanelError):
+            panel.terminal_send([{"k": "run-shell"}])
+
+    def test_control_characters_rejected(self):
+        with self.assertRaises(panel.PanelError):
+            panel.terminal_send([{"t": "a\x1b[2J"}])
+
+    def test_empty_or_wrong_type_rejected(self):
+        for bad in ([], "ls", [{"t": ""}], [None]):
+            with self.assertRaises(panel.PanelError):
+                panel.terminal_send(bad)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -21,6 +21,11 @@ NAMES = ("authserver", "worldserver")
 SOCKET = "chronicles-game"
 LOCKS = {name: threading.Lock() for name in NAMES}
 BIN = None
+REPO = None
+UPDATE_LOCK = threading.Lock()
+TERMINAL_LOCK = threading.Lock()
+TERMINAL = "chronicles-shell"
+TERM_COLS, TERM_ROWS = 120, 36
 PASSWORD = b""
 PORT = 8090
 BIND = "0.0.0.0"
@@ -85,10 +90,10 @@ def load_password(path):
     return password.encode("utf-8")
 
 
-def run(args, timeout=8):
+def run(args, timeout=8, env=None):
     try:
         return subprocess.run(args, text=True, encoding="utf-8", errors="replace",
-                              capture_output=True, timeout=timeout, check=False)
+                              capture_output=True, timeout=timeout, check=False, env=env)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise PanelError(str(exc)) from exc
 
@@ -248,6 +253,143 @@ def action(name, operation, command=None):
         LOCKS[name].release()
 
 
+# ---------------------------------------------------------------------------
+# Обновление проекта: git pull + reload ale
+# ---------------------------------------------------------------------------
+def git(*args, timeout=30):
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0", LC_ALL="C.UTF-8")
+    return run(["git", "-C", str(REPO), *args], timeout=timeout, env=env)
+
+
+def update_repo():
+    if REPO is None or not (REPO / ".git").exists():
+        raise PanelError("Репозиторий не найден: " + str(REPO))
+    if not UPDATE_LOCK.acquire(blocking=False):
+        raise PanelError("Обновление уже выполняется")
+    try:
+        before = git("rev-parse", "HEAD")
+        if before.returncode:
+            raise PanelError("git: " + (before.stderr.strip() or "ошибка"))
+        before = before.stdout.strip()
+        pull = git("pull", "--ff-only", timeout=120)
+        if pull.returncode:
+            raise PanelError("git pull не выполнен:\n" + (pull.stderr.strip() or pull.stdout.strip()))
+        after = git("rev-parse", "HEAD").stdout.strip()
+        lines = []
+        if before == after:
+            lines.append("Уже актуально, новых изменений нет.")
+        else:
+            log = git("log", "--oneline", "--no-decorate", before + ".." + after).stdout.strip()
+            changed = git("diff", "--name-only", before, after).stdout.split()
+            lines.append("Получено изменений: %d" % len(log.splitlines()))
+            lines.extend("  " + line for line in log.splitlines()[:15])
+            sql = [f for f in changed if f.startswith("sql/") and f.endswith(".sql")]
+            if sql:
+                lines.append("Изменились SQL-файлы — применить вручную (в терминале):")
+                lines.extend("  " + f for f in sql)
+            if any(f.startswith("addon/") for f in changed):
+                lines.append("Изменился аддон-билдер — скопируйте addon/ChroniclesEditor в клиент.")
+        if state("worldserver") == "running":
+            try:
+                action("worldserver", "command", "reload ale")
+                lines.append("reload ale отправлен в WorldServer.")
+            except PanelError as exc:
+                lines.append("reload ale не отправлен: " + str(exc))
+        else:
+            lines.append("WorldServer не запущен через панель — reload ale не нужен.")
+        return "\n".join(lines)
+    finally:
+        UPDATE_LOCK.release()
+
+
+# ---------------------------------------------------------------------------
+# Веб-терминал: оболочка пользователя в отдельной сессии tmux
+# ---------------------------------------------------------------------------
+TERMINAL_KEYS = {"Enter", "BSpace", "Tab", "BTab", "Escape", "Up", "Down", "Left", "Right",
+                 "Home", "End", "PPage", "NPage", "DC", "IC"}
+TERMINAL_KEYS.update("F%d" % i for i in range(1, 13))
+TERMINAL_KEYS.update("C-" + c for c in "abcdefghijklmnopqrstuvwxyz")
+
+
+def terminal_target():
+    return "=" + TERMINAL + ":0.0"
+
+
+def terminal_ensure():
+    if tmux("has-session", "-t", "=" + TERMINAL, required=False).returncode == 0:
+        return
+    shell = os.environ.get("SHELL") or "/bin/bash"
+    if not os.access(shell, os.X_OK):
+        shell = "/bin/sh"
+    tmux("new-session", "-d", "-s", TERMINAL, "-x", str(TERM_COLS), "-y", str(TERM_ROWS),
+         "-c", str(Path.home()), shlex.quote(shell) + " -l")
+
+
+def terminal_screen():
+    with TERMINAL_LOCK:
+        terminal_ensure()
+        text = tmux("capture-pane", "-p", "-S", "-300", "-t", terminal_target()).stdout
+        info = tmux("display-message", "-p", "-t", terminal_target(),
+                    "#{cursor_x} #{cursor_y} #{pane_height}").stdout.split()
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    cursor = None
+    if len(info) == 3 and all(v.isdigit() for v in info):
+        x, y, height = (int(v) for v in info)
+        cursor = {"x": x, "line": len(lines) - height + y}
+    # Пустые строки внизу экрана не показываем, чтобы прокрутка не уводила к пустоте
+    keep = max([i for i, line in enumerate(lines) if line.strip()] + [cursor["line"] if cursor else 0])
+    lines = lines[:keep + 1]
+    text = "\n".join(lines)
+    if len(text) > 200000:
+        cut = len(text) - 200000
+        if cursor:
+            cursor["line"] -= text[:cut].count("\n")
+        text = text[cut:]
+    return {"screen": text, "cursor": cursor}
+
+
+def terminal_send(keys):
+    if not isinstance(keys, list) or not 1 <= len(keys) <= 300:
+        raise PanelError("Некорректный ввод")
+    batches, total = [], 0
+    for item in keys:
+        if not isinstance(item, dict):
+            raise PanelError("Некорректный ввод")
+        if "t" in item:
+            text = item["t"]
+            if not isinstance(text, str) or not text or not all(c.isprintable() or c == " " for c in text):
+                raise PanelError("Недопустимые символы")
+            total += len(text)
+            if batches and batches[-1][0] == "t":
+                batches[-1][1] += text
+            else:
+                batches.append(["t", text])
+        elif item.get("k") in TERMINAL_KEYS:
+            if batches and batches[-1][0] == "k":
+                batches[-1][1].append(item["k"])
+            else:
+                batches.append(["k", [item["k"]]])
+        else:
+            raise PanelError("Неизвестная клавиша")
+    if total > 20000:
+        raise PanelError("Слишком длинный ввод")
+    with TERMINAL_LOCK:
+        terminal_ensure()
+        for kind, value in batches:
+            if kind == "t":
+                tmux("send-keys", "-t", terminal_target(), "-l", "--", value)
+            else:
+                tmux("send-keys", "-t", terminal_target(), *value)
+
+
+def terminal_reset():
+    with TERMINAL_LOCK:
+        tmux("kill-session", "-t", "=" + TERMINAL, required=False)
+        terminal_ensure()
+
+
 HTML = """<!DOCTYPE html>
 <html lang="ru"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -262,9 +404,11 @@ h2{font-size:16px;margin:0 0 14px}.status{font-size:14px;margin-left:8px;color:#
 button{cursor:pointer}button:hover:not(:disabled){background:#374351}button:disabled{opacity:.4;cursor:default}.start{color:#8de1ac}.stop{color:#ffaaaa}.active{border-color:#84aefb;color:#b2ccff}
 pre{height:440px;overflow:auto;background:#0d1014;border:1px solid #303845;padding:14px;font:13px/1.45 monospace;white-space:pre-wrap;overflow-wrap:anywhere;color:#cdd7e2;margin:12px 0}
 input{flex:1;min-width:160px;background:#14171c}.message{min-height:24px;margin:10px 0;color:#c4d7f5;white-space:pre-wrap}.error{color:#ffabab}
+pre.term{white-space:pre;overflow-wrap:normal;outline:none;cursor:text}pre.term:focus{border-color:#84aefb}.cur{background:#cdd7e2;color:#0d1014}
+.hidden{display:none!important}
 @media(max-width:600px){main{padding:16px}pre{height:55vh}}
 </style></head><body><main>
-<header><div><h1>Хроники Азерота</h1><small>Управление игровым сервером</small></div><small id="connection">Подключение…</small></header>
+<header><div><h1>Хроники Азерота</h1><small>Управление игровым сервером</small></div><div class="buttons"><button id="update" title="git pull в ~/wot и reload ale">⟳ Обновить из git + reload ale</button><small id="connection">Подключение…</small></div></header>
 <div class="cards">
 <section><h2>AuthServer <span class="status" id="authserver-state">—</span></h2><div class="buttons" data-server="authserver">
 <button class="start" data-op="start">▶ Запуск</button><button class="stop" data-op="stop">■ Стоп</button><button data-op="restart">↻ Перезапуск</button></div></section>
@@ -272,9 +416,10 @@ input{flex:1;min-width:160px;background:#14171c}.message{min-height:24px;margin:
 <button class="start" data-op="start">▶ Запуск</button><button class="stop" data-op="stop">■ Стоп</button><button data-op="restart">↻ Перезапуск</button></div></section>
 </div>
 <section><h2>Консоль</h2><div class="tabs">
-<button data-tab="worldserver" class="active">WorldServer</button><button data-tab="authserver">AuthServer</button>
+<button data-tab="worldserver" class="active">WorldServer</button><button data-tab="authserver">AuthServer</button><button data-tab="terminal">Терминал</button>
 <button id="follow" class="active">Автопрокрутка</button></div>
-<pre id="console">Загрузка…</pre>
+<pre id="console" tabindex="0">Загрузка…</pre>
+<div id="termbar" class="buttons hidden"><button data-key="C-c">Ctrl+C</button><button data-key="C-d">Ctrl+D</button><button data-key="Tab">Tab</button><button data-key="Escape">Esc</button><button data-key="Up">↑</button><button data-key="Down">↓</button><button id="termreset">Новый терминал</button><small class="muted">Кликните по экрану и печатайте. Вставка — Ctrl+V.</small></div>
 <form id="command" class="command"><input id="input" maxlength="500" placeholder="server info" autocomplete="off" aria-label="Команда WorldServer"><button type="submit" id="send">Отправить</button><button type="button" id="reload">reload ale</button></form>
 <div id="message" class="message" role="status"></div>
 <small>Статус обозначает наличие процесса, не готовность к входу игроков.</small></section>
@@ -292,7 +437,7 @@ function render(){
       b.disabled=busy.has(name)||(b.dataset.op==="start"?status!=="stopped":status!=="running");
     });
   });
-  const disabled=selected!=="worldserver"||states.worldserver!=="running"||busy.has("worldserver");
+  const disabled=selected==="terminal"?false:(selected!=="worldserver"||states.worldserver!=="running"||busy.has("worldserver"));
   for(const id of ["input","send","reload"])$(id).disabled=disabled;
 }
 function message(text,error=false){$("message").textContent=text;$("message").className="message"+(error?" error":"");}
@@ -304,9 +449,9 @@ async function request(url,body){
 async function refresh(){
   if(polling)return;polling=true;const tab=selected;
   try{
-    const data=await request("/api/status?server="+tab);states=data.states;
+    const data=await request("/api/status?server="+(tab==="terminal"?"worldserver":tab));states=data.states;
     $("connection").textContent="Подключено";render();
-    if(tab===selected&&$("console").textContent!==data.console){
+    if(tab===selected&&tab!=="terminal"&&$("console").textContent!==data.console){
       $("console").textContent=data.console;
       if(follow)$("console").scrollTop=$("console").scrollHeight;
     }
@@ -325,10 +470,74 @@ document.querySelectorAll("[data-op]").forEach(b=>b.onclick=()=>{
 });
 document.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>{
   selected=b.dataset.tab;document.querySelectorAll("[data-tab]").forEach(x=>x.classList.toggle("active",x===b));
-  $("console").textContent="Загрузка…";render();refresh();
+  const term=selected==="terminal";
+  $("console").classList.toggle("term",term);$("termbar").classList.toggle("hidden",!term);$("reload").classList.toggle("hidden",term);
+  $("input").placeholder=term?"строка для терминала (Enter — выполнить)":"server info";
+  $("console").textContent="Загрузка…";lastScreen="";render();refresh();
+  if(term){termRefresh();$("console").focus();}
 });
+// --- Терминал ---
+const NL=String.fromCharCode(10);let lastScreen="",termBusy=false,queue=[],flushTimer=null;
+function esc(t){return t.replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));}
+async function termRefresh(){
+  if(selected!=="terminal"||termBusy)return;termBusy=true;
+  try{
+    const d=await request("/api/terminal");
+    const key=d.screen+"|"+JSON.stringify(d.cursor);
+    if(key!==lastScreen&&selected==="terminal"){
+      lastScreen=key;const lines=d.screen.split(NL);const c=d.cursor;
+      if(c&&c.line>=0)while(lines.length<=c.line)lines.push("");
+      const html=lines.map((l,i)=>{
+        if(!c||i!==c.line)return esc(l);
+        while(l.length<=c.x)l+=" ";
+        return esc(l.slice(0,c.x))+'<span class="cur">'+esc(l.charAt(c.x))+"</span>"+esc(l.slice(c.x+1));
+      }).join(NL);
+      $("console").innerHTML=html;
+      if(follow)$("console").scrollTop=$("console").scrollHeight;
+    }
+  }catch(e){message(e.message,true);}
+  finally{termBusy=false;}
+}
+function sendKeys(){
+  flushTimer=null;if(!queue.length)return;const keys=queue;queue=[];
+  request("/api/terminal",{keys}).then(()=>setTimeout(termRefresh,60)).catch(e=>message(e.message,true));
+}
+function pushKey(k){queue.push(k);if(!flushTimer)flushTimer=setTimeout(sendKeys,30);}
+const NAMED={Enter:"Enter",Backspace:"BSpace",Tab:"Tab",Escape:"Escape",ArrowUp:"Up",ArrowDown:"Down",ArrowLeft:"Left",ArrowRight:"Right",Home:"Home",End:"End",PageUp:"PPage",PageDown:"NPage",Delete:"DC",Insert:"IC"};
+for(let i=1;i<=12;i++)NAMED["F"+i]="F"+i;
+$("console").addEventListener("keydown",e=>{
+  if(selected!=="terminal"||e.metaKey||e.altKey)return;
+  if(e.ctrlKey){
+    const k=e.key.toLowerCase();
+    if(k==="v")return; // вставка — через событие paste
+    if(k==="c"&&String(window.getSelection())!=="")return; // копирование выделенного
+    if(k.length===1&&k>="a"&&k<="z"){e.preventDefault();pushKey({k:"C-"+k});}
+    return;
+  }
+  if(e.key==="Tab"&&e.shiftKey){e.preventDefault();pushKey({k:"BTab"});return;}
+  if(NAMED[e.key]){e.preventDefault();pushKey({k:NAMED[e.key]});return;}
+  if(e.key.length===1){e.preventDefault();pushKey({t:e.key});}
+});
+$("console").addEventListener("paste",e=>{
+  if(selected!=="terminal")return;e.preventDefault();
+  const text=(e.clipboardData||window.clipboardData).getData("text");
+  text.split(NL).forEach((part,i)=>{const clean=part.split("").filter(c=>c>=" ").join("");if(i)pushKey({k:"Enter"});if(clean)pushKey({t:clean});});
+});
+document.querySelectorAll("[data-key]").forEach(b=>b.onclick=()=>{pushKey({k:b.dataset.key});$("console").focus();});
+$("termreset").onclick=async()=>{if(!confirm("Закрыть текущий терминал и открыть новый?"))return;
+  try{await request("/api/terminal/reset",{});lastScreen="";termRefresh();$("console").focus();}catch(e){message(e.message,true);}};
+setInterval(termRefresh,400);
+// --- Обновление из git ---
+$("update").onclick=async()=>{
+  if(!confirm("Выполнить git pull в репозитории проекта и reload ale?"))return;
+  $("update").disabled=true;message("Обновление…");
+  try{const d=await request("/api/update",{});message(d.message);}catch(e){message(e.message,true);}
+  finally{$("update").disabled=false;}
+};
 $("follow").onclick=()=>{follow=!follow;$("follow").classList.toggle("active",follow);};
-$("command").onsubmit=e=>{e.preventDefault();const value=$("input").value.trim();if(value){$("input").value="";operate("worldserver","command",value);}};
+$("command").onsubmit=e=>{e.preventDefault();
+  if(selected==="terminal"){const v=$("input").value;$("input").value="";if(v)pushKey({t:v});pushKey({k:"Enter"});return;}
+  const value=$("input").value.trim();if(value){$("input").value="";operate("worldserver","command",value);}};
 $("reload").onclick=()=>operate("worldserver","command","reload ale");
 render();refresh();setInterval(refresh,2000);
 </script></body></html>"""
@@ -389,12 +598,19 @@ class Handler(BaseHTTPRequestHandler):
             except PanelError as exc:
                 self.response(503, {"error": str(exc)})
             return
+        if self.path == "/api/terminal":
+            try:
+                self.response(200, terminal_screen())
+            except PanelError as exc:
+                self.response(503, {"error": str(exc)})
+            return
         self.response(404, {"error": "Не найдено"})
 
     def do_POST(self):
         if not self.authorized():
             return
-        if self.path != "/api/action":
+        limits = {"/api/action": 4096, "/api/update": 4096, "/api/terminal": 65536, "/api/terminal/reset": 4096}
+        if self.path not in limits:
             self.response(404, {"error": "Не найдено"})
             return
         if self.headers.get("X-Panel-Request") != "1" or self.headers.get_content_type() != "application/json":
@@ -406,25 +622,37 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            if not 1 <= length <= 4096:
+            if not 1 <= length <= limits[self.path]:
                 raise ValueError()
             body = json.loads(self.rfile.read(length))
-            if not isinstance(body, dict) or not isinstance(body.get("server"), str) or not isinstance(body.get("operation"), str):
+            if not isinstance(body, dict):
+                raise ValueError()
+            if self.path == "/api/action" and (not isinstance(body.get("server"), str) or not isinstance(body.get("operation"), str)):
                 raise ValueError()
         except (ValueError, UnicodeError):
             self.response(400, {"error": "Некорректный JSON"})
             return
         try:
-            result = action(body["server"], body["operation"], body.get("command"))
+            if self.path == "/api/action":
+                result = action(body["server"], body["operation"], body.get("command"))
+            elif self.path == "/api/update":
+                result = update_repo()
+            elif self.path == "/api/terminal":
+                terminal_send(body.get("keys"))
+                result = "ok"
+            else:
+                terminal_reset()
+                result = "Терминал перезапущен."
             self.response(200, {"message": result})
         except PanelError as exc:
             self.response(409, {"error": str(exc)})
 
 
 def main():
-    global BIN, PASSWORD, PORT, BIND, SCHEME
+    global BIN, REPO, PASSWORD, PORT, BIND, SCHEME
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin", type=Path, default=Path.home() / "azerothcore/env/dist/bin")
+    parser.add_argument("--repo", type=Path, default=Path.home() / "wot", help="Git-репозиторий проекта для кнопки «Обновить»")
     parser.add_argument("--port", type=int, default=8090)
     parser.add_argument("--bind", default="0.0.0.0", help="IPv4 address (default: all interfaces; HTTP LAN only)")
     parser.add_argument("--tls-cert", type=Path, help="PEM TLS certificate (with chain if needed)")
@@ -450,6 +678,7 @@ def main():
         if not shutil.which(program):
             parser.error("Установите " + program)
     BIN = args.bin.expanduser().resolve()
+    REPO = args.repo.expanduser().resolve()
     if not BIN.is_dir():
         parser.error("Каталог AzerothCore не найден: " + str(BIN))
     PORT = args.port
