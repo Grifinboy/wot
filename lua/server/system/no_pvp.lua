@@ -1,21 +1,28 @@
 --[[
-  Хроники Азерота — мир без войны фракций.
-  Альянс и Орда не могут атаковать друг друга: у игроков всегда снят флаг PvP (и FFA).
-  Без флага игрок другой фракции не атакуется ни заклинаниями, ни оружием.
-  Дуэли (по согласию) остаются; поле боя и арены на сервере не используются.
+  Хроники Азерота — мир между фракциями.
+  В подземельях (главах) и в Шаттрате Альянс и Орда не могут атаковать друг друга:
+  у игроков там снят флаг PvP (и FFA), а без него игрока другой фракции не задеть.
+  Вне подземелий и города всё как обычно: можно сражаться с другой фракцией.
 
-  Флаг может появиться от команды /pvp, во вражеской столице или в зоне свободного PvP,
-  поэтому он снимается при входе, при смене зоны и каждые CHECK_MS миллисекунд.
+  Флаг может появиться от команды /pvp или атаки на чужого игрока снаружи, поэтому в мирных местах
+  он снимается при входе, при смене зоны и каждые CHECK_MS миллисекунд.
 ]]
 local CHECK_MS = 2000
+local PEACE_ZONES = { [3703] = true } -- Шаттрат (сам город — святилище; здесь ещё и снимается флаг)
 
-local PLAYER_FLAGS_IN_PVP   = 0x00000200 -- игрок включил PvP сам (/pvp)
+local PLAYER_FLAGS_IN_PVP    = 0x00000200 -- игрок включил PvP сам (/pvp)
 local PLAYER_FLAGS_PVP_TIMER = 0x00040000 -- таймер выключения PvP
 
 local EV_LOGIN, EV_UPDATE_ZONE, EV_MAP_CHANGE = 3, 27, 28
 
+local function Peaceful(p)
+    local map = p:GetMap()
+    if map and (map:IsDungeon() or map:IsRaid()) then return true end -- подземелья = главы
+    return PEACE_ZONES[p:GetZoneId()] == true
+end
+
 local function Clear(p)
-    if not p or not p:IsInWorld() then return end
+    if not p or not p:IsInWorld() or not Peaceful(p) then return end
     if p:IsPvPFlagged() or p:IsFFAPvP() then
         p:RemovePlayerFlag(PLAYER_FLAGS_IN_PVP)
         p:RemovePlayerFlag(PLAYER_FLAGS_PVP_TIMER)
