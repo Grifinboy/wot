@@ -14,6 +14,8 @@ cd ~ && git clone https://github.com/Grifinboy/wot.git
 ```bash
 cd ~/wot
 sudo mysql --default-character-set=utf8mb4 acore_characters < sql/characters/00_chronicles_schema.sql
+# постоянная память «живых» NPC (разговоры, места, выученные команды); можно применять повторно
+sudo mysql --default-character-set=utf8mb4 acore_characters < sql/characters/01_ai_memory.sql
 sudo mysql --default-character-set=utf8mb4 acore_world      < sql/world/00_chronicles_schema.sql
 sudo mysql --default-character-set=utf8mb4 acore_world      < sql/world/01_start_shattrath.sql
 # не обязательно: свои шаблоны NPC с русскими именами (пролог сейчас использует стандартных NPC игры)
