@@ -101,18 +101,36 @@ def tmux(*args, required=True):
 
 
 def target(name):
-    return "chronicles-" + name + ":0.0"
+    return "=chronicles-" + name + ":0.0"
 
 
 def pane(name):
-    result = tmux("display-message", "-p", "-t", target(name),
-                  "#{pane_dead} #{pane_pid}", required=False)
+    # display-message can succeed with empty fields when a target is missing.
+    # List existing panes and match the exact session, window and pane.
+    result = tmux("list-panes", "-a", "-F",
+                  "#{session_name}|#{window_index}|#{pane_index}|#{?pane_dead,1,0}|#{pane_pid}",
+                  required=False)
     if result.returncode:
-        return None
-    fields = result.stdout.strip().split()
-    if len(fields) != 2 or fields[0] not in ("0", "1"):
-        raise PanelError("Не удалось прочитать состояние tmux")
-    return fields[0] == "1", int(fields[1])
+        error = result.stderr.strip()
+        if "no server running" in error or "no sessions" in error or (
+                "error connecting to" in error and "No such file or directory" in error):
+            return None
+        raise PanelError("Ошибка tmux: " + (error or str(result.returncode)))
+    session = "chronicles-" + name
+    for line in result.stdout.splitlines():
+        fields = line.split("|")
+        if not fields or fields[0] != session:
+            continue
+        if len(fields) != 5:
+            raise PanelError("Некорректный ответ tmux: " + repr(line))
+        if fields[1:3] != ["0", "0"]:
+            continue
+        if fields[3] == "1":
+            return True, 0  # a dead pane may no longer have a PID
+        if fields[3] == "0" and fields[4].isdigit() and int(fields[4]) > 0:
+            return False, int(fields[4])
+        raise PanelError("Некорректное состояние tmux: " + repr(line))
+    return None
 
 
 def external(name):
