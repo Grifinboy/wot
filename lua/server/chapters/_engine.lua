@@ -572,6 +572,7 @@ local HELP = [==[
 .chapter stage <имя>           перейти к этапу
 .chapter stop                  остановить главу в этом инстансе
 .chapter status                состояние главы в этом инстансе
+.chapter dump [id]             (для билдера) состояние главы строками [SCN]
 ]==]
 
 local editing = {} -- [guidLow] = id главы
@@ -602,7 +603,33 @@ local function OnCommand(_, p, command)
     local run = Ch.RunOf(p)
     local cur = editing[low] and Ch.defs[editing[low]]
 
-    if sub == "list" then
+    if sub == "dump" then
+        -- Для билдера: список глав, точки выбранной главы, NPC для сцены, ход главы
+        local function out(t) p:SendBroadcastMessage("[SCN]" .. table.concat(t, "~")) end
+        local ids = {}
+        for id in pairs(Ch.defs) do ids[#ids + 1] = id end
+        table.sort(ids)
+        for _, id in ipairs(ids) do out({ "chl", id, Ch.defs[id].title or id, Ch.defs[id].team }) end
+        out({ "chlend", #ids })
+        local d = Ch.defs[words[3] or ""] or cur
+        if not d then out({ "chnone" }) return false end
+        editing[low] = d.id
+        local S = Chronicles.Scenes
+        out({ "chap", d.id, d.title or "", d.team, d.map, d.scene, (S and S.Exists(d.scene)) and 1 or 0,
+              run and run.def.id == d.id and tostring(run.stage) or "", p:GetMapId() })
+        local pts = Ch.LoadPoints(d.id)
+        for _, n in ipairs(d.points or {}) do
+            local pt = pts[n]
+            local dist = (pt and p:GetMapId() == d.map) and string.format("%.0f", math.sqrt((p:GetX() - pt.x) ^ 2 + (p:GetY() - pt.y) ^ 2)) or ""
+            out({ "cpt", n, pt and 1 or 0, (d.pointDesc or {})[n] or "", dist, pt and string.format("%.0f", pt.r or C.AREA_RADIUS) or "" })
+        end
+        for _, t in ipairs(d.npcs or {}) do out({ "cnpc", t.tag, t.entry, t.desc or t.tag }) end
+        for _, sid in ipairs(d.extraScenes or {}) do out({ "cscn", sid, (S and S.Exists(sid)) and 1 or 0 }) end
+        local stages = {}
+        for _, st in ipairs(d.stageOrder or {}) do stages[#stages + 1] = st end
+        out({ "chend", table.concat(stages, ",") })
+        return false
+    elseif sub == "list" then
         for id, d in pairs(Ch.defs) do
             local n = 0; for _ in pairs(Ch.LoadPoints(id)) do n = n + 1 end
             Msg(p, id .. " — " .. (d.title or "") .. " (" .. d.team .. ", карта " .. d.map .. ", точек " .. n .. ")")

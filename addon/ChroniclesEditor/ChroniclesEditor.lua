@@ -7,6 +7,7 @@
     «Сцены»    — сохранённые сцены: телепорт, показ, перенос сюда, копия, удаление, запуск пролога
     «Редактор» — расстановка: NPC, круг, имя, каст, модель, размер, анимация, сдвиг
     «Телепорт» — все точки телепорта сервера с поиском, перемещение кликом, свои точки
+    «Главы»    — точки главы (поставить/перенестись/удалить), сцена главы и её NPC, запуск и этапы
 ]]
 
 local ADDON = "ChroniclesEditor"
@@ -25,6 +26,7 @@ local ROWS, FILE_ROWS = 9, 10
 local function Send(cmd) SendChatMessage(cmd, "SAY") end
 local function Scene(cmd) Send(".scene " .. cmd) end
 local function Do(cmd) Scene(cmd); Scene("dump") end -- действие + обновить список
+local function Chapter(cmd) Send(".chapter " .. cmd) end
 
 -- Отложенный вызов (в 3.3.5 нет C_Timer)
 local later = {}
@@ -80,7 +82,7 @@ local function Page()
     p:Hide()
     return p
 end
-local pScenes, pEdit, pTele = Page(), Page(), Page()
+local pScenes, pEdit, pTele, pChap = Page(), Page(), Page(), Page()
 
 -- Помощники: всё создаётся на текущей странице cur
 local cur = f
@@ -138,7 +140,9 @@ end
 
 local tabs = {}
 local pages = {}
-local TAB_TITLE = { scenes = "Сцены", edit = "Редактор", tele = "Телепорт" }
+local TAB_TITLE = { scenes = "Сцены", edit = "Редактор", tele = "Телепорт", chap = "Главы" }
+local chap = { list = {}, listPending = {}, id = nil, pts = {}, npcs = {}, scenes = {}, stages = {}, sel = nil }
+local function ChapterDump() Chapter("dump" .. (chap.id and (" " .. chap.id) or "")) end
 local function ShowTab(name)
     for k, page in pairs(pages) do
         if k == name then page:Show() else page:Hide() end
@@ -147,12 +151,14 @@ local function ShowTab(name)
     if DB then DB.tab = name end
     if name == "scenes" then Scene("ls")
     elseif name == "edit" then Scene("dump")
-    elseif name == "tele" and #teles == 0 then Scene("telelist") end
+    elseif name == "tele" and #teles == 0 then Scene("telelist")
+    elseif name == "chap" then ChapterDump() end
 end
-pages.scenes, pages.edit, pages.tele = pScenes, pEdit, pTele
-tabs.scenes = Btn("Сцены", 108, 22, -36, function() ShowTab("scenes") end, f)
-tabs.edit = Btn("Редактор", 108, 134, -36, function() ShowTab("edit") end, f)
-tabs.tele = Btn("Телепорт", 108, 246, -36, function() ShowTab("tele") end, f)
+pages.scenes, pages.edit, pages.tele, pages.chap = pScenes, pEdit, pTele, pChap
+tabs.scenes = Btn("Сцены", 82, 20, -36, function() ShowTab("scenes") end, f)
+tabs.edit = Btn("Редактор", 82, 104, -36, function() ShowTab("edit") end, f)
+tabs.tele = Btn("Телепорт", 82, 188, -36, function() ShowTab("tele") end, f)
+tabs.chap = Btn("Главы", 82, 272, -36, function() ShowTab("chap") end, f)
 
 ------------------------------------------------------------------------
 -- Вкладка «Сцены»
@@ -505,6 +511,124 @@ RefreshTele = function()
 end
 
 ------------------------------------------------------------------------
+-- Вкладка «Главы»
+------------------------------------------------------------------------
+cur = pChap
+local RefreshChap
+local CHAP_ROWS = 12
+local chapBtns, ptRows, npcBtns, scnBtns, stageBtns = {}, {}, {}, {}, {}
+
+local function Pool(list, n, w, x0, y, step, onClick)
+    for i = 1, n do
+        list[i] = Btn("", w, x0 + (i - 1) * step, y, function(self) if self.value then onClick(self.value) end end)
+        list[i]:Hide()
+    end
+end
+Pool(chapBtns, 2, 165, 20, -6, 168, function(id)
+    chap.id, chap.sel = id, nil
+    ChapterDump()
+end)
+local chapHead = Label("Глава не выбрана", 22, -34, "GameFontHighlight")
+chapHead:SetWidth(336)
+chapHead:SetJustifyH("LEFT")
+local chapState = Label("", 22, -52, "GameFontNormalSmall")
+chapState:SetWidth(336)
+chapState:SetJustifyH("LEFT")
+
+Label("|cffffd100Точки|r  (клик — выбрать)", 22, -74, "GameFontNormal")
+Label("радиус", 236, -78)
+local eRad = Edit(30, 278, -74, "6")
+for i = 1, CHAP_ROWS do
+    ptRows[i] = ListRow(pChap, 22, -96 - (i - 1) * 19, function(self)
+        if self.pt then chap.sel = self.pt.name; RefreshChap() end
+    end)
+end
+local function WithPoint(fn) return function() if chap.sel then fn(chap.sel) end end end
+local function AfterChange() Later(0.7, ChapterDump) end
+Btn("Поставить здесь", 120, 20, -330, WithPoint(function(n)
+    Chapter("point " .. n .. " " .. (tonumber(Val(eRad)) or 6)); AfterChange()
+end))
+Btn("Перенестись", 100, 144, -330, WithPoint(function(n) Chapter("goto " .. n); AfterChange() end))
+local ptDelArmed, bPtDel = false, nil
+bPtDel = Btn("Удалить", 80, 248, -330, WithPoint(function(n)
+    if not ptDelArmed then ptDelArmed = true; bPtDel:SetText("|cffff4040Точно?|r") return end
+    ptDelArmed = false; bPtDel:SetText("Удалить")
+    Chapter("delpoint " .. n); AfterChange()
+end))
+
+Label("|cffffd100Сцена главы|r", 22, -362, "GameFontNormal")
+local scnText = Label("", 120, -364)
+local bOpenScene = Btn("Открыть сцену", 120, 20, -382, function()
+    if not chap.scene then return end
+    if chap.sceneExists then Do("edit " .. chap.scene) else Do("new " .. chap.scene) end
+end)
+Btn("Сохранить", 90, 144, -382, function() Do("save"); AfterChange() end)
+Btn("Убрать черновик", 110, 238, -382, function() Do("stop") end)
+local npcLabel = Label("Поставить NPC на моё место:", 22, -410)
+Pool(npcBtns, 4, 82, 20, -426, 84, function(v) Do("npc " .. v.entry .. " " .. v.tag) end)
+Pool(scnBtns, 2, 165, 20, -452, 168, function(id) Do((chap.scenes[id] and "edit " or "new ") .. id) end)
+local scnHint = Label("Новая сцена: сначала встань туда, где появится группа (точка появления = ты).", 22, -478)
+scnHint:SetWidth(336)
+scnHint:SetJustifyH("LEFT")
+
+Label("|cffffd100Запуск и проверка|r (в инстансе, лучше с .gm off)", 22, -506, "GameFontNormal")
+Btn("Проверить", 80, 20, -526, function() Chapter("check" .. (chap.id and (" " .. chap.id) or "")) end)
+Btn("Запустить", 80, 104, -526, function() Chapter("start" .. (chap.id and (" " .. chap.id) or "")); AfterChange() end)
+Btn("Остановить", 85, 188, -526, function() Chapter("stop"); AfterChange() end)
+Btn("Статус", 70, 277, -526, function() Chapter("status"); AfterChange() end)
+Label("Перейти к этапу:", 22, -556)
+Pool(stageBtns, 6, 56, 20, -572, 57, function(st) Chapter("stage " .. st); AfterChange() end)
+local chapHint = Label("Точки и сцены пишутся в файлы на сервере сразу. Глава сама стартует у игроков; у GM — кнопкой «Запустить».", 22, -604)
+chapHint:SetWidth(336)
+chapHint:SetJustifyH("LEFT")
+
+local function Fill(pool, items, text)
+    for i, b in ipairs(pool) do
+        local v = items[i]
+        b.value = v
+        if v then b:SetText(text(v)); b:Show() else b:Hide() end
+    end
+end
+
+RefreshChap = function()
+    Fill(chapBtns, chap.list, function(c) return (c.id == chap.id and "|cffffffff" or "") .. c.title end)
+    for i, b in ipairs(chapBtns) do if chap.list[i] then b.value = chap.list[i].id end end
+    if not chap.id then
+        chapHead:SetText("Выбери главу кнопкой выше")
+        chapState:SetText("")
+    else
+        local set = 0
+        for _, pt in ipairs(chap.pts) do if pt.set then set = set + 1 end end
+        chapHead:SetText(string.format("%s  |cff999999(%s, карта %s)|r", chap.title or chap.id, chap.team == "horde" and "Орда" or "Альянс", chap.map or "?"))
+        chapState:SetText(string.format("Точек: %d из %d.  Сцена %s: %s.  %s", set, #chap.pts, chap.scene or "?",
+            chap.sceneExists and "|cff88ff88есть|r" or "|cffff6060нет|r",
+            (chap.stage and chap.stage ~= "") and ("Идёт, этап «" .. chap.stage .. "»") or "Не запущена"))
+    end
+    for i = 1, CHAP_ROWS do
+        local b, pt = ptRows[i], chap.pts[i]
+        b.pt = pt
+        if pt then
+            local mark = pt.set and "|cff88ff88[+]|r" or "|cffff6060[  ]|r"
+            local extra = pt.set and ("  |cff999999" .. (pt.dist ~= "" and (pt.dist .. " м, ") or "") .. "r " .. pt.r .. "|r") or ""
+            b.text:SetText(mark .. " " .. pt.name .. " — " .. pt.desc .. extra)
+            if pt.name == chap.sel then b.bg:Show() else b.bg:Hide() end
+            b:Show()
+        else
+            b:Hide()
+        end
+    end
+    scnText:SetText(chap.scene and (chap.scene .. (chap.sceneExists and " (есть)" or " (ещё нет — «Открыть» создаст)")) or "")
+    bOpenScene:SetText(chap.sceneExists and "Открыть сцену" or "Создать сцену")
+    Fill(npcBtns, chap.npcs, function(v) return v.desc end)
+    local extra = {}
+    for id in pairs(chap.scenes) do extra[#extra + 1] = id end
+    table.sort(extra)
+    Fill(scnBtns, extra, function(id) return (chap.scenes[id] and "Доп. сцена: " or "Создать: ") .. id end)
+    Fill(stageBtns, chap.stages, function(st) return st end)
+    if ptDelArmed then ptDelArmed = false; bPtDel:SetText("Удалить") end
+end
+
+------------------------------------------------------------------------
 -- Разбор ответа сервера: строки [SCN]... (разделитель ~)
 ------------------------------------------------------------------------
 local function Split(s)
@@ -545,6 +669,31 @@ local function OnScn(line)
         telesPending = {}
         teleOffset = 0
         RefreshTele()
+    elseif kind == "chl" then
+        table.insert(chap.listPending, { id = p[2], title = p[3], team = p[4] })
+    elseif kind == "chlend" then
+        chap.list, chap.listPending = chap.listPending, {}
+        RefreshChap()
+    elseif kind == "chnone" then
+        chap.id = nil; chap.pts = {}; chap.npcs = {}; chap.scenes = {}; chap.stages = {}
+        RefreshChap()
+    elseif kind == "chap" then
+        chap.id, chap.title, chap.team, chap.map, chap.scene = p[2], p[3], p[4], p[5], p[6]
+        chap.sceneExists, chap.stage = p[7] == "1", p[8]
+        chap.ptsPending, chap.npcsPending, chap.scenesPending = {}, {}, {}
+    elseif kind == "cpt" and chap.ptsPending then
+        table.insert(chap.ptsPending, { name = p[2], set = p[3] == "1", desc = p[4] or "", dist = p[5] or "", r = p[6] or "" })
+    elseif kind == "cnpc" and chap.npcsPending then
+        table.insert(chap.npcsPending, { tag = p[2], entry = p[3], desc = p[4] or p[2] })
+    elseif kind == "cscn" and chap.scenesPending then
+        chap.scenesPending[p[2]] = p[3] == "1"
+    elseif kind == "chend" then
+        chap.pts, chap.npcs, chap.scenes = chap.ptsPending or {}, chap.npcsPending or {}, chap.scenesPending or {}
+        chap.ptsPending, chap.npcsPending, chap.scenesPending = nil, nil, nil
+        chap.stages = {}
+        for st in (p[2] or ""):gmatch("[^,]+") do table.insert(chap.stages, st) end
+        if DB then DB.chapter = chap.id end
+        RefreshChap()
     elseif kind == "file" then
         table.insert(filesPending, { id = p[2], map = p[3], npcs = p[4], objs = p[5] })
     elseif kind == "files" then
@@ -563,6 +712,7 @@ ev:SetScript("OnEvent", function(self, event, arg1)
         ChroniclesEditorDB = ChroniclesEditorDB or {}
         DB = ChroniclesEditorDB
         if DB.scene then eScene:SetText(DB.scene) end
+        if DB.chapter then chap.id = DB.chapter end
         if DB.pos then
             f:ClearAllPoints()
             f:SetPoint(DB.pos[1], UIParent, DB.pos[2], DB.pos[3], DB.pos[4])
@@ -590,3 +740,4 @@ end
 Refresh()
 RefreshFiles()
 RefreshTele()
+RefreshChap()

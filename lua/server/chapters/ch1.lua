@@ -66,6 +66,18 @@ Ch.Register{
         helm   = { faction = STORMWIND },
     },
     tags = { "delane", "scout", "helm" },
+    npcs = {
+        { tag = "delane", entry = N.delane, desc = "Делейн" },
+        { tag = "scout",  entry = N.scout,  desc = "Разведчик" },
+        { tag = "helm",   entry = N.helm,   desc = "Хэлм (у тел)" },
+    },
+    pointDesc = {
+        clue_spear = "след: копьё у воды", clue_track = "след: огромный след", clue_bodies = "след: тела, рядом Хэлм",
+        south = "откуда идут волны и Гракк", horizon = "армия на горизонте (далеко)", delane_stand = "куда уходит Делейн",
+        ambush1 = "засада 1 на пути отхода", ambush2 = "засада 2", retreat_end = "конец отхода: гибель Делейна",
+        lothar = "где появляется Лотар", cp_palisade = "воскрешение: оборона", cp_retreat = "воскрешение: отход",
+    },
+    stageOrder = { "clues", "palisade", "boss", "retreat", "finale" },
     points = { "clue_spear", "clue_track", "clue_bodies", "south", "horizon", "delane_stand",
                "ambush1", "ambush2", "retreat_end", "lothar", "cp_palisade", "cp_retreat" },
     reward = REWARD,
@@ -175,6 +187,16 @@ Ch.Register{
         warrior = { faction = ORGRIMMAR, fight = true },
     },
     tags = { "grosh", "warrior" },
+    npcs = {
+        { tag = "grosh",   entry = N.grosh,   desc = "Грош" },
+        { tag = "warrior", entry = N.warrior, desc = "Воин Орды" },
+    },
+    pointDesc = {
+        site_hill = "место: сухой холм", site_water = "место: ручей", site_ruins = "место: руины",
+        swamp = "откуда лезут кроколиски", north = "откуда идут люди, куда уходит Делейн",
+        orgrim = "где появляется Оргрим", cp_camp = "воскрешение: лагерь",
+    },
+    stageOrder = { "camp_site", "camp", "boss", "finale" },
     points = { "site_hill", "site_water", "site_ruins", "swamp", "north", "orgrim", "cp_camp" },
     reward = REWARD,
     stages = {
