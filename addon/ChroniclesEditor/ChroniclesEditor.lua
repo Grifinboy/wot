@@ -8,6 +8,7 @@
     «Редактор» — расстановка: NPC, круг, имя, каст, модель, размер, анимация, сдвиг
     «Телепорт» — все точки телепорта сервера с поиском, перемещение кликом, свои точки
     «Главы»    — точки главы (поставить/перенестись/удалить), сцена главы и её NPC, запуск и этапы
+    «Путь»     — все места проекта по порядку сюжета: пролог → Шаттрат → главы; «Далее»/«Назад»
 ]]
 
 local ADDON = "ChroniclesEditor"
@@ -82,7 +83,7 @@ local function Page()
     p:Hide()
     return p
 end
-local pScenes, pEdit, pTele, pChap = Page(), Page(), Page(), Page()
+local pScenes, pEdit, pTele, pChap, pRoute = Page(), Page(), Page(), Page(), Page()
 
 -- Помощники: всё создаётся на текущей странице cur
 local cur = f
@@ -140,7 +141,8 @@ end
 
 local tabs = {}
 local pages = {}
-local TAB_TITLE = { scenes = "Сцены", edit = "Редактор", tele = "Телепорт", chap = "Главы" }
+local TAB_TITLE = { scenes = "Сцены", edit = "Редактор", tele = "Телепорт", chap = "Главы", route = "Путь" }
+local route = { items = {}, pending = {}, cur = 0, sel = 0, offset = 0 }
 local chap = { list = {}, listPending = {}, id = nil, pts = {}, npcs = {}, scenes = {}, stages = {}, sel = nil }
 local function ChapterDump() Chapter("dump" .. (chap.id and (" " .. chap.id) or "")) end
 local function ShowTab(name)
@@ -152,13 +154,15 @@ local function ShowTab(name)
     if name == "scenes" then Scene("ls")
     elseif name == "edit" then Scene("dump")
     elseif name == "tele" and #teles == 0 then Scene("telelist")
-    elseif name == "chap" then ChapterDump() end
+    elseif name == "chap" then ChapterDump()
+    elseif name == "route" then Send(".route") end
 end
-pages.scenes, pages.edit, pages.tele, pages.chap = pScenes, pEdit, pTele, pChap
-tabs.scenes = Btn("Сцены", 82, 20, -36, function() ShowTab("scenes") end, f)
-tabs.edit = Btn("Редактор", 82, 104, -36, function() ShowTab("edit") end, f)
-tabs.tele = Btn("Телепорт", 82, 188, -36, function() ShowTab("tele") end, f)
-tabs.chap = Btn("Главы", 82, 272, -36, function() ShowTab("chap") end, f)
+pages.scenes, pages.edit, pages.tele, pages.chap, pages.route = pScenes, pEdit, pTele, pChap, pRoute
+tabs.route = Btn("Путь", 66, 20, -36, function() ShowTab("route") end, f)
+tabs.scenes = Btn("Сцены", 66, 88, -36, function() ShowTab("scenes") end, f)
+tabs.edit = Btn("Редактор", 66, 156, -36, function() ShowTab("edit") end, f)
+tabs.tele = Btn("Телепорт", 66, 224, -36, function() ShowTab("tele") end, f)
+tabs.chap = Btn("Главы", 66, 292, -36, function() ShowTab("chap") end, f)
 
 ------------------------------------------------------------------------
 -- Вкладка «Сцены»
@@ -629,6 +633,71 @@ RefreshChap = function()
 end
 
 ------------------------------------------------------------------------
+-- Вкладка «Путь»
+------------------------------------------------------------------------
+cur = pRoute
+local ROUTE_ROWS = 24
+local routeRows = {}
+local RefreshRoute
+local routeHead = Label("Все места по порядку сюжета. Клик — выбрать, двойной клик или «Перейти» — перенестись.", 22, -6)
+routeHead:SetWidth(336)
+routeHead:SetJustifyH("LEFT")
+local function RouteGo(i)
+    if not route.items[i] then return end
+    route.sel = i
+    Send(".route go " .. i)
+    RefreshRoute()
+end
+for i = 1, ROUTE_ROWS do
+    routeRows[i] = ListRow(pRoute, 22, -32 - (i - 1) * 19, function(self)
+        if not self.idx then return end
+        if route.sel == self.idx then RouteGo(self.idx) else route.sel = self.idx; RefreshRoute() end
+    end)
+end
+local routeY = -32 - ROUTE_ROWS * 19 - 6
+Btn("Выше", 60, 20, routeY, function() route.offset = math.max(0, route.offset - ROUTE_ROWS); RefreshRoute() end)
+Btn("Ниже", 60, 82, routeY, function()
+    if route.offset + ROUTE_ROWS < #route.items then route.offset = route.offset + ROUTE_ROWS end
+    RefreshRoute()
+end)
+Btn("Обновить", 80, 278, routeY, function() Send(".route") end)
+local routeNow = Label("", 22, routeY - 30, "GameFontHighlight")
+routeNow:SetWidth(336)
+routeNow:SetJustifyH("LEFT")
+local function Step(dir)
+    local i = (route.cur > 0 and route.cur or route.sel) + dir
+    while route.items[i] and not route.items[i].canGo do i = i + dir end
+    if route.items[i] then
+        route.offset = math.floor((i - 1) / ROUTE_ROWS) * ROUTE_ROWS
+        RouteGo(i)
+    end
+end
+Btn("<< Назад", 100, 20, routeY - 54, function() Step(-1) end)
+Btn("Перейти", 100, 134, routeY - 54, function() if route.sel > 0 then RouteGo(route.sel) end end)
+Btn("Далее >>", 100, 248, routeY - 54, function() Step(1) end)
+
+RefreshRoute = function()
+    for i = 1, ROUTE_ROWS do
+        local b = routeRows[i]
+        local idx = route.offset + i
+        local it = route.items[idx]
+        b.idx = it and idx or nil
+        if it then
+            local head = (idx == 1 or route.items[idx - 1].section ~= it.section) and ("|cffffd100" .. it.section .. "|r · ") or "    "
+            local tail = it.ok and ("  |cff999999" .. it.map .. "|r") or ("  |cffff6060" .. it.note .. "|r")
+            local here = (idx == route.cur) and "|cff88ff88> |r" or ""
+            b.text:SetText(here .. idx .. ". " .. head .. it.title .. tail)
+            if idx == route.sel then b.bg:Show() else b.bg:Hide() end
+            b:Show()
+        else
+            b:Hide()
+        end
+    end
+    local c = route.items[route.cur]
+    routeNow:SetText(c and ("Сейчас: " .. route.cur .. ". " .. c.section .. " · " .. c.title) or "Нажми «Далее», чтобы начать с первого места")
+end
+
+------------------------------------------------------------------------
 -- Разбор ответа сервера: строки [SCN]... (разделитель ~)
 ------------------------------------------------------------------------
 local function Split(s)
@@ -669,6 +738,16 @@ local function OnScn(line)
         telesPending = {}
         teleOffset = 0
         RefreshTele()
+    elseif kind == "rt" then
+        table.insert(route.pending, { section = p[3], title = p[4], map = p[5] or "", ok = p[6] == "1", canGo = p[7] == "1", note = p[8] or "" })
+    elseif kind == "rtend" then
+        route.items, route.pending = route.pending, {}
+        if route.offset >= #route.items then route.offset = 0 end
+        RefreshRoute()
+    elseif kind == "rtcur" then
+        route.cur = tonumber(p[2]) or 0
+        if DB then DB.routeCur = route.cur end
+        RefreshRoute()
     elseif kind == "chl" then
         table.insert(chap.listPending, { id = p[2], title = p[3], team = p[4] })
     elseif kind == "chlend" then
@@ -713,6 +792,7 @@ ev:SetScript("OnEvent", function(self, event, arg1)
         DB = ChroniclesEditorDB
         if DB.scene then eScene:SetText(DB.scene) end
         if DB.chapter then chap.id = DB.chapter end
+        if DB.routeCur then route.cur = DB.routeCur; route.sel = DB.routeCur end
         if DB.pos then
             f:ClearAllPoints()
             f:SetPoint(DB.pos[1], UIParent, DB.pos[2], DB.pos[3], DB.pos[4])
@@ -728,7 +808,7 @@ ChatFrame_AddMessageEventFilter("CHAT_MSG_SYSTEM", function(self, event, msg)
     return false
 end)
 
-f:SetScript("OnShow", function() ShowTab((DB and DB.tab) or "scenes") end)
+f:SetScript("OnShow", function() ShowTab((DB and DB.tab) or "route") end)
 f:SetScript("OnHide", function() if DB then DB.scene = Val(eScene) end end)
 
 SLASH_CHRONICLESEDITOR1 = "/builder"
@@ -741,3 +821,4 @@ Refresh()
 RefreshFiles()
 RefreshTele()
 RefreshChap()
+RefreshRoute()
