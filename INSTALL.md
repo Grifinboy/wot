@@ -32,6 +32,14 @@ sudo mysql --default-character-set=utf8mb4 acore_world < sql/world/04_npc_slots.
 sudo mysql --default-character-set=utf8mb4 acore_world < sql/world/05_empty_shattrath.sql
 ```
 
+Хранитель Хроник, квест «Начало начал» и вход в Чёрные топи с 1-го уровня; пустые Чёрные топи под главу 1
+(вернуть всё как было — `09_restore_black_morass.sql`):
+```bash
+sudo mysql --default-character-set=utf8mb4 acore_world < sql/world/07_keeper_quest.sql
+sudo mysql --default-character-set=utf8mb4 acore_world < sql/world/08_empty_black_morass.sql
+```
+После перезапуска worldserver поставь Хранителя в Шаттрате: встань на место и введи `.npc add 9100010`.
+
 ## 3. Lua-скрипты
 
 Папка `lua/server` подключается к серверу ссылкой, поэтому после `git pull` достаточно `reload ale`:

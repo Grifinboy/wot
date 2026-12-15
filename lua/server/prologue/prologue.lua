@@ -320,6 +320,8 @@ HubPoint = function()
     end
     return C.HUB
 end
+Chronicles = Chronicles or {}
+Chronicles.HubPoint = function() return HubPoint() end -- для других модулей (Хранитель Хроник)
 
 -- Прибытие в Шаттрат
 OnRebirth = function(player)
