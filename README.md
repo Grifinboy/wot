@@ -22,6 +22,7 @@
 | [docs/editor.md](docs/editor.md) | Внутриигровой редактор глав |
 | [docs/tech.md](docs/tech.md) | Техническая основа и ограничения без патча |
 | [docs/architecture.md](docs/architecture.md) | Архитектура: компоненты, жизненный цикл главы, движок сценариев |
+| [docs/chapters.md](docs/chapters.md) | Движок глав: как собрать главу в игре (сцены, точки), команды `.chapter` |
 | [docs/ai-npc.md](docs/ai-npc.md) | «Живые» NPC на ChatGPT/Claude: роли, ключ API, команды |
 | [docs/roadmap.md](docs/roadmap.md) | План разработки |
 
@@ -34,6 +35,7 @@ sql/characters/             прогресс игроков и память «ж
 lua/server/core/            сцены (расстановка, речь облачками), JSON
 lua/server/prologue/        пролог «Душа без мира»
 lua/server/hub/             начало пути в Шаттрате: проводницы, А'дал, порталы в главы
+lua/server/chapters/        движок глав «когда → сделать» и главы (глава 1 — Чёрные топи)
 lua/server/ai/              «живые» NPC на ChatGPT/Claude: роли, действия, жизнь, память, обучение
 lua/server/editor/          редактор сцен (.scene)
 lua/server/system/          служебное: голос Хроник, запрет PvP в подземельях и Шаттрате
