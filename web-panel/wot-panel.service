@@ -1,0 +1,19 @@
+[Unit]
+Description=Chronicles of Azeroth web control panel
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+WorkingDirectory=%h/wot-panel/web-panel
+ExecStart=/usr/bin/python3 %h/wot-panel/web-panel/panel.py
+Restart=on-failure
+RestartSec=3
+# The panel launches persistent game sessions in a separate tmux socket.
+# Stop only the panel, not its game processes, when updating/restarting it.
+KillMode=process
+UMask=0077
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=default.target
