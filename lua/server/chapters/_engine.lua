@@ -1,0 +1,669 @@
+--[[
+  Хроники Азерота — движок глав «когда → сделать».
+
+  Глава — Lua-описание (lua/server/chapters/ch*.lua) с этапами-функциями. Этап вызывает действия
+  (реплики, волны, ожидание области, таймеры) и подписывается на события («игрок вошёл в точку»,
+  «волна уничтожена», «у NPC осталось N% здоровья»). Всё, что зависит от места, задаётся в игре:
+    • сцена главы (.scene new <id главы>) — постоянные NPC с метками (tag) и объекты лагеря;
+    • точки главы (.chapter point <имя> [радиус]) — откуда идут волны, где следы, маршрут.
+  Так главу можно перестроить в игре без правки кода.
+
+  Каждый инстанс — своя «партия» главы (run). Таймеры висят на невидимом «якоре» в инстансе,
+  поэтому всё выполняется в потоке карты. После reload ale идущие главы сбрасываются.
+
+  GM-команды: .chapter help
+]]
+Chronicles = Chronicles or {}
+local Ch = Chronicles.Chapters or {}
+Chronicles.Chapters = Ch
+Ch.defs = Ch.defs or {}
+Ch.runs = {}
+
+local C = {
+    TICK_MS      = 500,     -- шаг движка
+    ANCHOR       = 9100239, -- невидимый «якорь» главы (07/10 SQL)
+    AGGRO_RANGE  = 80,      -- враги идут на игроков/союзников в этом радиусе
+    ALLY_RANGE   = 35,      -- союзники вступают в бой с врагами в этом радиусе
+    AREA_RADIUS  = 6,       -- радиус точки по умолчанию
+    RESPAWN_SEC  = 6,       -- через сколько погибший игрок встаёт у контрольной точки
+    YELL_RANGE   = 400,     -- «крик» — облачко для всех в инстансе
+}
+Ch.CFG = C
+
+local TICKS_PER_SEC = 1000 / C.TICK_MS
+local SUMMON_MANUAL = 8
+local REACT_PASSIVE, REACT_AGGRESSIVE = 0, 2
+local TEAM_HORDE = 1
+
+local src = debug.getinfo(1, "S").source:gsub("^@", "")
+Ch.DIR = (src:match("^(.*)/[^/]+$") or "lua_scripts/chronicles/chapters") .. "/points"
+
+------------------------------------------------------------------------
+-- Точки главы (файл points/<id>.points: return { name = {x,y,z,o,r}, ... })
+------------------------------------------------------------------------
+local function PointsPath(id) return Ch.DIR .. "/" .. id .. ".points" end
+
+function Ch.LoadPoints(id)
+    local chunk = loadfile(PointsPath(id))
+    if not chunk then return {} end
+    local ok, t = pcall(chunk)
+    return (ok and type(t) == "table") and t or {}
+end
+
+function Ch.SavePoints(id, pts)
+    os.execute('mkdir -p "' .. Ch.DIR .. '"')
+    local names = {}
+    for n in pairs(pts) do names[#names + 1] = n end
+    table.sort(names)
+    local lines = { "return {" }
+    for _, n in ipairs(names) do
+        local p = pts[n]
+        lines[#lines + 1] = string.format('    ["%s"] = { x = %.3f, y = %.3f, z = %.3f, o = %.3f, r = %.1f },',
+            n, p.x, p.y, p.z, p.o or 0, p.r or C.AREA_RADIUS)
+    end
+    lines[#lines + 1] = "}"
+    local f, err = io.open(PointsPath(id), "w")
+    if not f then return false, err end
+    f:write(table.concat(lines, "\n"), "\n")
+    f:close()
+    return true
+end
+
+------------------------------------------------------------------------
+-- Описание глав
+------------------------------------------------------------------------
+function Ch.Register(def)
+    def.stages = def.stages or {}
+    def.allies = def.allies or {}
+    Ch.defs[def.id] = def
+end
+
+-- Глава для игрока: по фракции, среди глав этой карты
+function Ch.DefFor(player, map)
+    local team = (player:GetTeam() == TEAM_HORDE) and "horde" or "alliance"
+    for _, d in pairs(Ch.defs) do
+        if (not map or d.map == map) and d.team == team and not d.disabled then return d end
+    end
+end
+
+-- Где появляется группа: якорь сцены главы, иначе точка start, иначе nil
+function Ch.StartPos(def)
+    local S = Chronicles.Scenes
+    if S and S.Exists(def.scene) then
+        local data = S.Load(def.scene)
+        if data and data.anchor then return data.anchor end
+    end
+    local p = Ch.LoadPoints(def.id).start
+    if p then return p end
+end
+
+------------------------------------------------------------------------
+-- Партия главы (run)
+------------------------------------------------------------------------
+local Run = {}
+Run.__index = Run
+
+local function Dist2(a, x, y)
+    local dx, dy = a:GetX() - x, a:GetY() - y
+    return math.sqrt(dx * dx + dy * dy)
+end
+
+function Run:Map() return self.anchorObj and self.anchorObj:GetMap() end
+function Run:Get(guid) local m = self:Map(); return guid and m and m:GetWorldObject(guid) end
+function Run:C(guid) local o = self:Get(guid); return o and o:ToCreature() end
+
+function Run:Players(aliveOnly)
+    local m = self:Map()
+    local out = {}
+    for _, p in ipairs(m and m:GetPlayers() or {}) do
+        if not aliveOnly or p:IsAlive() then out[#out + 1] = p end
+    end
+    return out
+end
+
+function Run:Point(name)
+    local p = self.points[name]
+    if not p then
+        self:Warn("нет точки «" .. name .. "» (.chapter point " .. name .. ")")
+    end
+    return p
+end
+
+function Run:Warn(text)
+    print("[Chronicles] глава " .. self.def.id .. ": " .. text)
+    for _, p in ipairs(self:Players()) do
+        if p:GetGMRank() > 0 then p:SendBroadcastMessage("|cffff8800[Глава]|r " .. text) end
+    end
+end
+
+-- NPC по метке сцены или созданные главой с меткой
+function Run:Npcs(tag)
+    local out = {}
+    for _, g in ipairs(self.tags[tag] or {}) do
+        local c = self:C(g)
+        if c then out[#out + 1] = c end
+    end
+    return out
+end
+function Run:Npc(tag) return self:Npcs(tag)[1] end
+
+function Run:Tag(tag, c)
+    self.tags[tag] = self.tags[tag] or {}
+    table.insert(self.tags[tag], c:GetGUID())
+end
+
+local function Who(run, who) if type(who) == "string" then return run:Npc(who) end return who end
+
+-- Реплика облачком. who — метка или существо
+function Run:Say(who, text)
+    local c = Who(self, who)
+    if not c then return self:Warn("некому сказать: " .. tostring(who)) end
+    local S = Chronicles.Scenes
+    if S and S.SayBubble then S.SayBubble(c, text) else c:SendUnitSay(text, 0) end
+end
+
+-- «Крик»: та же речь, но слышат все в инстансе
+function Run:Yell(who, text)
+    local S = Chronicles.Scenes
+    local old = S and S.BUBBLE_RANGE
+    if S then S.BUBBLE_RANGE = C.YELL_RANGE end
+    self:Say(who, text)
+    if S then S.BUBBLE_RANGE = old end
+end
+
+-- Цепочка реплик: { {"delane", "..."}, {"delane", "...", 4}, ... } — третье число: пауза перед репликой, сек
+function Run:Lines(list, done)
+    local t = 0
+    for _, l in ipairs(list) do
+        t = t + (l[3] or 4)
+        self:After(t, function(r) r:Say(l[1], l[2]) end)
+    end
+    if done then self:After(t + 2, done) end
+end
+
+-- Таймер (сек) в рамках этапа: при перезапуске этапа сбрасывается
+function Run:After(sec, fn)
+    table.insert(self.timers, { at = self.tick + math.max(1, math.floor(sec * TICKS_PER_SEC)), fn = fn, stage = self.stageGen })
+end
+
+-- Ждать, пока живой игрок войдёт в точку
+function Run:OnArea(name, fn)
+    local p = self:Point(name)
+    if not p then return end
+    table.insert(self.waits, { kind = "area", p = p, fn = fn, stage = self.stageGen })
+end
+
+-- Ждать, пока здоровье существа опустится до pct %
+function Run:OnHealth(c, pct, fn)
+    if not c then return end
+    table.insert(self.waits, { kind = "hp", guid = c:GetGUID(), pct = pct, fn = fn, stage = self.stageGen })
+end
+
+-- Создать существо у точки (или по координатам {x,y,z,o})
+local function Around(run, p, spread, i, n)
+    if not spread or spread <= 0 or n <= 1 then return p.x, p.y, p.z end
+    local a = (i / n) * 2 * math.pi + math.random() * 0.5
+    local d = spread * (0.5 + math.random() * 0.5)
+    local x, y = p.x + math.cos(a) * d, p.y + math.sin(a) * d
+    local m = run:Map()
+    local z = m and m:GetHeight(x, y)
+    if not z or math.abs(z - p.z) > 6 then z = p.z end
+    return x, y, z
+end
+
+function Run:Spawn(entry, where, opts)
+    opts = opts or {}
+    local p = type(where) == "string" and self:Point(where) or where
+    if not p then return {} end
+    local out = {}
+    local n = opts.count or 1
+    for i = 1, n do
+        local x, y, z = Around(self, p, opts.spread or (n > 1 and 4 or 0), i, n)
+        local c = self.anchorObj:SpawnCreature(entry, x, y, z, opts.o or p.o or 0, SUMMON_MANUAL)
+        if c then
+            if opts.passive then c:SetReactState(REACT_PASSIVE); c:SetFaction(35) end
+            if opts.faction then c:SetFaction(opts.faction) end
+            if opts.tag then self:Tag(opts.tag, c) end
+            table.insert(self.spawned, c:GetGUID())
+            out[#out + 1] = c
+        else
+            self:Warn("не создано существо " .. entry)
+        end
+    end
+    return out
+end
+
+-- Волна врагов: spec = { {entry, count, abilities = {...}}, ... }. onClear — когда все погибли.
+-- abilities: { {spell = id, every = сек, target = "victim"|"self"} }
+function Run:Wave(name, spec, where, onClear)
+    local g = { name = name, guids = {}, onClear = onClear, stage = self.stageGen }
+    for _, s in ipairs(spec) do
+        for _, c in ipairs(self:Spawn(s[1], where, { count = s[2], spread = 5 })) do
+            table.insert(g.guids, c:GetGUID())
+            self.enemies[c:GetGUIDLow()] = { guid = c:GetGUID(), abilities = s.abilities, next = {} }
+        end
+    end
+    self.groups[name] = g
+    return g
+end
+
+function Run:Kill(who)
+    local c = Who(self, who)
+    if c and c:IsAlive() then self.mortal[c:GetGUIDLow()] = true; c:Kill(c, false) end
+end
+
+function Run:Despawn(guids)
+    for _, g in ipairs(guids or {}) do
+        local c = self:C(g)
+        if c then c:DespawnOrUnsummon(0) end
+    end
+end
+
+-- Дополнительная сцена (например, лагерь появляется по ходу главы)
+function Run:SpawnScene(id)
+    local S = Chronicles.Scenes
+    if not (S and S.Exists(id)) then return self:Warn("нет сцены " .. id .. " (.scene new " .. id .. ")") end
+    local data = S.Load(id)
+    local res = S.Spawn(self.anchorObj, data, nil, function(c, e) self:SetupNpc(c, e) end)
+    for _, g in ipairs(res.guids) do table.insert(self.sceneGuids, g) end
+end
+
+-- Союзники и роли NPC сцены (метки из def.allies)
+function Run:SetupNpc(c, e)
+    if e and e.tag then self:Tag(e.tag, c) end
+    local role = e and e.tag and (self.def.allies or {})[e.tag]
+    if not role then return end
+    if role.faction then c:SetFaction(role.faction) end
+    if role.npcflag then c:SetNPCFlags(role.npcflag) end
+    if role.fight then self.allies[c:GetGUIDLow()] = c:GetGUID() end
+    if role.protect then self.protected[c:GetGUIDLow()] = true end
+end
+
+-- Переход к этапу: контрольная точка для перерождения и перезапуска
+function Run:Stage(name)
+    local fn = self.def.stages[name]
+    if not fn then return self:Warn("нет этапа " .. name) end
+    self.stage = name
+    self.stageGen = self.stageGen + 1
+    self.checkpoint = self.points["cp_" .. name] or self.checkpoint
+    print("[Chronicles] глава " .. self.def.id .. " (" .. self.instance .. "): этап " .. name)
+    local ok, err = pcall(fn, self)
+    if not ok then self:Warn("ошибка этапа " .. name .. ": " .. tostring(err)) end
+end
+
+-- Перезапуск текущего этапа (вся группа погибла)
+function Run:Restart()
+    for _, g in pairs(self.groups) do self:Despawn(g.guids) end
+    self.groups, self.enemies = {}, {}
+    self.waits, self.timers = {}, {}
+    if self.def.onRestart then pcall(self.def.onRestart, self, self.stage) end
+    self:Stage(self.stage)
+end
+
+-- Задание главы засчитано всем; награду выдаёт сдача задания (см. chapters/ch1.lua)
+function Run:Finish()
+    self.finished = true
+    local q = self.def.quest
+    for _, p in ipairs(self:Players()) do
+        if q then
+            if p:GetQuestStatus(q) == 0 and not p:GetQuestRewardStatus(q) then p:AddQuest(q) end
+            if p:GetQuestStatus(q) == 3 then p:CompleteQuest(q) end
+        end
+    end
+end
+
+------------------------------------------------------------------------
+-- Шаг движка
+------------------------------------------------------------------------
+local function Nearest(c, list, range)
+    local best, bd
+    for _, u in ipairs(list) do
+        if u:IsAlive() then
+            local d = c:GetDistance(u)
+            if d <= range and (not bd or d < bd) then best, bd = u, d end
+        end
+    end
+    return best
+end
+
+function Run:Step()
+    self.tick = self.tick + 1
+    local players = self:Players(true)
+
+    -- таймеры
+    local due = {}
+    for i = #self.timers, 1, -1 do
+        local t = self.timers[i]
+        if t.stage ~= self.stageGen then table.remove(self.timers, i)
+        elseif self.tick >= t.at then table.remove(self.timers, i); due[#due + 1] = t end
+    end
+    for _, t in ipairs(due) do
+        local ok, err = pcall(t.fn, self)
+        if not ok then self:Warn("ошибка таймера: " .. tostring(err)) end
+    end
+
+    -- ожидания
+    for i = #self.waits, 1, -1 do
+        local w = self.waits[i]
+        local fire = false
+        if w.stage ~= self.stageGen then table.remove(self.waits, i)
+        elseif w.kind == "area" then
+            for _, p in ipairs(players) do
+                if Dist2(p, w.p.x, w.p.y) <= (w.p.r or C.AREA_RADIUS) and math.abs(p:GetZ() - w.p.z) < 12 then
+                    fire = p; break
+                end
+            end
+        elseif w.kind == "hp" then
+            local c = self:C(w.guid)
+            if c and c:IsAlive() and c:GetHealthPct() <= w.pct then fire = c end
+        end
+        if fire and self.waits[i] == w then
+            table.remove(self.waits, i)
+            local ok, err = pcall(w.fn, self, fire)
+            if not ok then self:Warn("ошибка события: " .. tostring(err)) end
+        end
+    end
+
+    -- волны: бой и зачистка
+    local allyUnits = {}
+    for _, g in pairs(self.allies) do local c = self:C(g); if c and c:IsAlive() then allyUnits[#allyUnits + 1] = c end end
+    local enemyUnits = {}
+    for name, g in pairs(self.groups) do
+        local alive = 0
+        for _, guid in ipairs(g.guids) do
+            local c = self:C(guid)
+            if c and c:IsAlive() then
+                alive = alive + 1
+                enemyUnits[#enemyUnits + 1] = c
+                if not c:IsInCombat() then
+                    local target = Nearest(c, players, C.AGGRO_RANGE) or Nearest(c, allyUnits, C.AGGRO_RANGE)
+                    if target then c:AttackStart(target) end
+                else
+                    local e = self.enemies[c:GetGUIDLow()]
+                    for i, a in ipairs(e and e.abilities or {}) do
+                        if not e.next[i] then e.next[i] = self.tick + math.floor((a.first or a.every) * TICKS_PER_SEC) end
+                        if self.tick >= e.next[i] then
+                            local target = (a.target == "self") and c or c:GetVictim()
+                            if target then c:CastSpell(target, a.spell, a.triggered ~= false) end
+                            e.next[i] = self.tick + math.floor(a.every * TICKS_PER_SEC)
+                        end
+                    end
+                end
+            end
+        end
+        if alive == 0 and not g.cleared then
+            g.cleared = true
+            self.groups[name] = nil
+            if g.onClear and g.stage == self.stageGen then
+                local ok, err = pcall(g.onClear, self)
+                if not ok then self:Warn("ошибка после волны: " .. tostring(err)) end
+            end
+        end
+    end
+    for _, a in ipairs(allyUnits) do
+        if not a:IsInCombat() then
+            local t = Nearest(a, enemyUnits, C.ALLY_RANGE)
+            if t then a:AttackStart(t) end
+        end
+    end
+
+    -- гибель группы
+    local all = self:Players()
+    if #all > 0 and #players == 0 and not self.wiped then
+        self.wiped = self.tick
+    elseif self.wiped and #players > 0 then
+        self.wiped = nil
+    end
+    if self.wiped and self.tick - self.wiped >= 3 * TICKS_PER_SEC then
+        self.wiped = nil
+        self:Warn("группа погибла — этап «" .. tostring(self.stage) .. "» начинается заново")
+        for _, p in ipairs(all) do Ch.Revive(p, self) end
+        self:Restart()
+    end
+
+    -- инстанс опустел: убрать через 10 минут
+    if #all == 0 then
+        self.emptyTicks = (self.emptyTicks or 0) + 1
+        if self.emptyTicks > 600 * TICKS_PER_SEC then Ch.Stop(self) end
+    else
+        self.emptyTicks = 0
+    end
+end
+
+------------------------------------------------------------------------
+-- Запуск, перерождение, остановка
+------------------------------------------------------------------------
+function Ch.RunOf(obj) return obj and Ch.runs[obj:GetMapId() .. ":" .. obj:GetInstanceId()] end
+
+function Ch.Start(player, def)
+    local key = player:GetMapId() .. ":" .. player:GetInstanceId()
+    if Ch.runs[key] then return Ch.runs[key] end
+    local anchor = player:SpawnCreature(C.ANCHOR, player:GetX(), player:GetY(), player:GetZ() - 2, 0, SUMMON_MANUAL)
+    if not anchor then
+        player:SendBroadcastMessage("|cffff8800[Глава]|r не создан якорь главы " .. C.ANCHOR .. " — примени SQL 10_chapter1.sql")
+        return nil
+    end
+    anchor:SetReactState(REACT_PASSIVE)
+    local run = setmetatable({
+        def = def, instance = player:GetInstanceId(), key = key,
+        anchorObj = anchor, anchorGuid = anchor:GetGUID(),
+        points = Ch.LoadPoints(def.id),
+        tick = 0, stageGen = 0, timers = {}, waits = {}, groups = {}, enemies = {},
+        allies = {}, protected = {}, mortal = {}, tags = {}, spawned = {}, sceneGuids = {},
+    }, Run)
+    Ch.runs[key] = run
+    run.checkpoint = run.points.cp_start or Ch.StartPos(def)
+
+    -- Таймер на якоре: выполняется в потоке карты
+    anchor:RegisterEvent(function(_, _, _, a)
+        local r = Ch.runs[key]
+        if not r or not a then return end
+        r.anchorObj = a
+        local ok, err = pcall(Run.Step, r)
+        if not ok then print("[Chronicles] глава " .. r.def.id .. ": " .. tostring(err)) end
+    end, C.TICK_MS, 0)
+
+    -- Сцена главы: союзники, декорации
+    local S = Chronicles.Scenes
+    if S and S.Exists(def.scene) then
+        local res = S.Spawn(anchor, S.Load(def.scene), nil, function(c, e) run:SetupNpc(c, e) end)
+        run.sceneGuids = res.guids
+    else
+        run:Warn("нет сцены " .. def.scene .. " — союзники не расставлены (.scene new " .. def.scene .. ")")
+    end
+    run:Stage(def.start or "start")
+    return run
+end
+
+function Ch.Stop(run)
+    run:Despawn(run.spawned)
+    local S = Chronicles.Scenes
+    if S and run.anchorObj then S.Despawn(run.anchorObj, run.sceneGuids) end
+    local a = run:C(run.anchorGuid)
+    if a then a:RemoveEvents(); a:DespawnOrUnsummon(0) end
+    Ch.runs[run.key] = nil
+end
+
+-- Поднять игрока у контрольной точки этапа
+function Ch.Revive(player, run)
+    if not player:IsAlive() then player:ResurrectPlayer(70) end
+    local p = run.checkpoint
+    if p then player:Teleport(run.def.map, p.x, p.y, p.z, p.o or 0) end
+end
+
+-- Вход в главу через портал: перенос к началу главы своей фракции
+function Ch.Enter(player)
+    local def = Ch.DefFor(player)
+    if not def then return false end
+    local p = Ch.StartPos(def)
+    if not p then return false end
+    player:Teleport(def.map, p.x, p.y, p.z, p.o or 0)
+    return true
+end
+
+------------------------------------------------------------------------
+-- События
+------------------------------------------------------------------------
+local function OnArrive(_, player)
+    local def = Ch.DefFor(player, player:GetMapId())
+    if not def or player:GetInstanceId() == 0 then return end
+    if player:GetGMRank() > 0 and not Ch.RunOf(player) then
+        -- GM приходит строить: глава сама не запускается
+        player:SendBroadcastMessage("|cff88ff88[Глава]|r " .. def.id .. ": .chapter check — чего не хватает, .chapter start — запустить")
+        return
+    end
+    player:RegisterEvent(function(_, _, _, p)
+        if not p or p:GetMapId() ~= def.map then return end
+        if not Ch.RunOf(p) then Ch.Start(p, def) end
+    end, 2500, 1)
+end
+
+local function OnDeath(_, _, player)
+    local run = Ch.RunOf(player)
+    if not run then return end
+    player:RegisterEvent(function(_, _, _, p)
+        local r = p and Ch.RunOf(p)
+        if r and not p:IsAlive() and #r:Players(true) > 0 then Ch.Revive(p, r) end
+    end, C.RESPAWN_SEC * 1000, 1)
+end
+
+-- Нажал «Отпустить дух»: вернуть в инстанс живым (иначе улетит на кладбище снаружи)
+local lastRun = {}
+local function OnRepop(_, player)
+    local run = Ch.RunOf(player)
+    if not run then return end
+    lastRun[player:GetGUIDLow()] = run
+    player:RegisterEvent(function(_, _, _, p) if p then Ch.Revive(p, run) end end, 500, 1)
+end
+
+-- Защищённые союзники не погибают, пока глава сама их не «убьёт»
+local function OnDamage(_, c, _, damage)
+    local run = Ch.RunOf(c)
+    if not run then return end
+    local low = c:GetGUIDLow()
+    if run.protected[low] and not run.mortal[low] and damage >= c:GetHealth() then
+        return false, math.max(0, c:GetHealth() - 1)
+    end
+    local floor = run.floors and run.floors[low]
+    if floor then
+        local min = math.floor(c:GetMaxHealth() * floor / 100)
+        if c:GetHealth() - damage < min then return false, math.max(0, c:GetHealth() - min) end
+    end
+end
+
+function Ch.RegisterDamageGuard(entry) RegisterCreatureEvent(entry, 9, OnDamage) end
+
+RegisterPlayerEvent(28, OnArrive)
+RegisterPlayerEvent(8, OnDeath)
+RegisterPlayerEvent(35, OnRepop)
+
+------------------------------------------------------------------------
+-- GM-команды .chapter
+------------------------------------------------------------------------
+local HELP = [==[
+.chapter list                  главы и их точки
+.chapter edit <id>             выбрать главу для расстановки точек
+.chapter point <имя> [радиус]  точка на твоём месте (перезаписывает)
+.chapter delpoint <имя>        удалить точку
+.chapter points                точки выбранной главы
+.chapter goto <имя>            перенестись к точке
+.chapter check [id]            чего не хватает главе (точки, сцена)
+.chapter start [id]            запустить главу в текущем инстансе
+.chapter stage <имя>           перейти к этапу
+.chapter stop                  остановить главу в этом инстансе
+.chapter status                состояние главы в этом инстансе
+]==]
+
+local editing = {} -- [guidLow] = id главы
+
+local function Msg(p, t) p:SendBroadcastMessage("|cff88ff88[Глава]|r " .. t) end
+
+local function Check(p, def)
+    local pts = Ch.LoadPoints(def.id)
+    local miss = {}
+    for _, n in ipairs(def.points or {}) do if not pts[n] then miss[#miss + 1] = n end end
+    local S = Chronicles.Scenes
+    local scene = S and S.Exists(def.scene)
+    Msg(p, def.id .. ": сцена " .. def.scene .. (scene and " есть" or " НЕТ") ..
+        "; точки: " .. (#miss == 0 and "все на месте" or ("нет " .. table.concat(miss, ", "))))
+    if def.tags then Msg(p, "Метки сцены: " .. table.concat(def.tags, ", ")) end
+    if def.extraScenes then
+        for _, s in ipairs(def.extraScenes) do Msg(p, "Доп. сцена " .. s .. (S and S.Exists(s) and " есть" or " НЕТ")) end
+    end
+end
+
+local function OnCommand(_, p, command)
+    local words = {}
+    for w in command:gsub("^%s*%.?", ""):gmatch("%S+") do words[#words + 1] = w end
+    if not words[1] or words[1]:lower() ~= "chapter" then return end
+    if p:GetGMRank() < 1 then return end
+    local sub = (words[2] or "help"):lower()
+    local low = p:GetGUIDLow()
+    local run = Ch.RunOf(p)
+    local cur = editing[low] and Ch.defs[editing[low]]
+
+    if sub == "list" then
+        for id, d in pairs(Ch.defs) do
+            local n = 0; for _ in pairs(Ch.LoadPoints(id)) do n = n + 1 end
+            Msg(p, id .. " — " .. (d.title or "") .. " (" .. d.team .. ", карта " .. d.map .. ", точек " .. n .. ")")
+        end
+    elseif sub == "edit" then
+        local d = Ch.defs[words[3] or ""]
+        if not d then Msg(p, "Нет главы. .chapter list") return false end
+        editing[low] = d.id
+        Msg(p, "Правим точки главы " .. d.id .. ". Нужны: " .. table.concat(d.points or {}, ", "))
+    elseif sub == "point" or sub == "delpoint" or sub == "points" or sub == "goto" then
+        if not cur then Msg(p, "Сначала .chapter edit <id>") return false end
+        local pts = Ch.LoadPoints(cur.id)
+        local name = words[3]
+        if sub == "points" then
+            local names = {}
+            for n, pt in pairs(pts) do names[#names + 1] = string.format("%s (r=%.0f)", n, pt.r or C.AREA_RADIUS) end
+            table.sort(names)
+            Msg(p, #names > 0 and table.concat(names, ", ") or "точек нет")
+            return false
+        end
+        if not name or not name:match("^[%w_]+$") then Msg(p, "Имя точки: латиница, цифры, _") return false end
+        if sub == "goto" then
+            local pt = pts[name]
+            if not pt then Msg(p, "Нет точки " .. name) return false end
+            p:Teleport(p:GetMapId(), pt.x, pt.y, pt.z, pt.o or 0)
+            return false
+        end
+        if sub == "delpoint" then pts[name] = nil
+        else
+            if p:GetMapId() ~= cur.map then Msg(p, "Глава на карте " .. cur.map .. ", а ты на " .. p:GetMapId()) return false end
+            pts[name] = { x = p:GetX(), y = p:GetY(), z = p:GetZ(), o = p:GetO(), r = tonumber(words[4]) or C.AREA_RADIUS }
+        end
+        local ok, err = Ch.SavePoints(cur.id, pts)
+        Msg(p, ok and ((sub == "delpoint" and "Удалена " or "Сохранена ") .. name) or ("Ошибка записи: " .. tostring(err)))
+        if run and run.def.id == cur.id then run.points = pts end
+    elseif sub == "check" then
+        local d = Ch.defs[words[3] or ""] or cur or Ch.DefFor(p)
+        if d then Check(p, d) else Msg(p, "Нет главы") end
+    elseif sub == "start" then
+        if p:GetInstanceId() == 0 then Msg(p, "Глава идёт только в инстансе") return false end
+        local d = Ch.defs[words[3] or ""] or Ch.DefFor(p, p:GetMapId())
+        if not d then Msg(p, "Нет главы для этой карты") return false end
+        if run then Ch.Stop(run) end
+        Ch.Start(p, d)
+        Msg(p, "Глава " .. d.id .. " запущена")
+    elseif sub == "stage" then
+        if not run then Msg(p, "Глава не идёт") return false end
+        for _, g in pairs(run.groups) do run:Despawn(g.guids) end
+        run.groups, run.enemies, run.waits, run.timers = {}, {}, {}, {}
+        run:Stage(words[3] or run.stage)
+    elseif sub == "stop" then
+        if run then Ch.Stop(run); Msg(p, "Глава остановлена") else Msg(p, "Глава не идёт") end
+    elseif sub == "status" then
+        if not run then Msg(p, "Глава не идёт") return false end
+        local g = 0; for _ in pairs(run.groups) do g = g + 1 end
+        Msg(p, run.def.id .. ": этап " .. tostring(run.stage) .. ", волн в бою " .. g .. ", ожиданий " .. #run.waits .. ", таймеров " .. #run.timers)
+    else
+        for line in HELP:gmatch("[^\n]+") do Msg(p, line) end
+    end
+    return false
+end
+RegisterPlayerEvent(42, OnCommand)
+
+print("[Chronicles] chapters/_engine.lua loaded")

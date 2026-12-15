@@ -44,6 +44,12 @@ sudo mysql --default-character-set=utf8mb4 acore_world < sql/world/08_empty_blac
 `.npc add 9100011` (А'дал, вокруг него появится кольцо порталов радиусом 14 м), `.npc add 9100020` (Селария, Орда),
 `.npc add 9100021` (Келиара, Альянс).
 
+Глава 1 в Чёрных топях (существа, задания «Тени над топью» и «Сквозь портал»):
+```bash
+sudo mysql --default-character-set=utf8mb4 acore_world < sql/world/10_chapter1.sql
+```
+После перезапуска worldserver главу нужно расставить в игре (сцены и точки): [docs/chapters.md](docs/chapters.md).
+
 ## 3. Lua-скрипты
 
 Папка `lua/server` подключается к серверу ссылкой, поэтому после `git pull` достаточно `reload ale`:

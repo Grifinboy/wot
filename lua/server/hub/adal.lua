@@ -108,8 +108,12 @@ local function OnUse(_, go, player)
     if entry == G.PORTAL then
         local _, s = QuestState(player)
         if s == QUEST_STATUS_INCOMPLETE or s == QUEST_STATUS_COMPLETE or s == QUEST_STATUS_REWARDED then
-            local e = G.ECHO
-            player:Teleport(e.map, e.x, e.y, e.z, e.o)
+            -- Глава своей фракции (chapters/), иначе — вход в Чёрные топи
+            local Ch = Chronicles.Chapters
+            if not (Ch and Ch.Enter(player)) then
+                local e = G.ECHO
+                player:Teleport(e.map, e.x, e.y, e.z, e.o)
+            end
         end
     elseif entry == G.BACK then
         local h = Hub()
@@ -118,13 +122,17 @@ local function OnUse(_, go, player)
     return true
 end
 
--- Прибытие в эхо: засчитать квест и поставить портал назад (исчезнет, когда игрок уйдёт с карты)
+-- Прибытие в эхо: засчитать квест. Если главы для фракции нет — сразу портал назад
+-- (исчезнет, когда игрок уйдёт с карты); если глава есть, портал появится после её задания.
 local function OnMapChange(_, player)
     if player:GetMapId() ~= G.ECHO.map then return end
     player:RegisterEvent(function(_, _, _, p)
         if not p or p:GetMapId() ~= G.ECHO.map then return end
         local q, s = QuestState(p)
         if q and s == QUEST_STATUS_INCOMPLETE then p:CompleteQuest(q) end
+        local Ch = Chronicles.Chapters
+        local def = Ch and Ch.DefFor(p, G.ECHO.map)
+        if def and Ch.StartPos(def) then return end
         local e, d = G.ECHO, G.BACK_DIST
         local x, y = e.x - math.cos(e.o) * d, e.y - math.sin(e.o) * d
         p:SummonGameObject(G.BACK, x, y, Ground(p, x, y, e.z), e.o, 0)
