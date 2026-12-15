@@ -44,7 +44,9 @@ local C = {
     EMOTE_CHANNEL = 468,  -- EMOTE_STATE_SPELL_CHANNEL_OMNI: каст с поднятыми руками
     EMOTE_CAST    = 463,  -- EMOTE_ONESHOT_SPELL_CAST_OMNI: короткий каст (финал ритуала)
 
-    GHOST_AURA    = 9036, -- бафф «Призрак»
+    -- «Призрак» (8326): тот же эффект, что у призрака после смерти, и видимая иконка над миникартой.
+    -- 9036 тоже «Призрак», но он пассивный, а пассивные ауры ядро клиенту не отправляет — иконки не было.
+    GHOST_AURA    = 8326,
     ROOT_AURA     = 42716,-- обездвиживание без визуала (Self Root Forever)
     WISP_DISPLAY  = 10045,-- персонаж — огонёк до перерождения
     RESURRECT_SPELL = 24173, -- заклинание наставницы: воскрешение души в круге
@@ -73,22 +75,22 @@ local run_target = {} -- [guidLow] = точка сцены (карта, коор
 ------------------------------------------------------------------------
 local ELDER = {
     horde = {
-        dark1  = "Ты помнишь свет фар?",
-        dark2  = "Помнишь, как стало тихо?",
-        dark3  = "Твоя жизнь закончилась. Но мы позвали тебя сюда.",
-        greet  = "Добро пожаловать, душа! Мы рады тебе! И надеемся, ты нам поможешь!",
-        world  = "Этот мир зовётся Азерот. Его память истекает кровью, и предки привели тебя, чтобы ты её запомнил.",
-        ritual = "Духи предков! Примите эту душу и дайте ей путь!",
-        bye    = "Ты снова жив. Иди к свету, он проведёт тебя дальше. Мы ещё встретимся.",
+        dark1  = "Тише, душа. Твой прежний путь окончен.",
+        dark2  = "Ты пришла издалека, из мира, которого нет на наших картах.",
+        dark3  = "Предки услышали тебя в пустоте и привели к нам.",
+        greet  = "Добро пожаловать на Лунную поляну. Здесь земля помнит каждого, кто ступал по ней.",
+        world  = "Этот мир зовётся Азерот. Его память меркнет, и кто-то переписывает её страницы.",
+        ritual = "Духи предков, Мать-Земля! Дайте этой душе тело и путь!",
+        bye    = "Дыши, дитя. Ты снова живёшь. Иди за светом, он приведёт тебя туда, где тебя ждут.",
     },
     alliance = {
-        dark1  = "Ты помнишь свет фар?",
-        dark2  = "Помнишь, как стало тихо?",
-        dark3  = "Твоя жизнь закончилась. Но мы позвали тебя сюда.",
-        greet  = "Добро пожаловать, душа! Мы рады тебе! И надеемся, ты нам поможешь!",
-        world  = "Этот мир зовётся Азерот. Его память истекает кровью, и Элуна привела тебя, чтобы ты её запомнил.",
-        ritual = "Элуна, озари эту душу и дай ей путь!",
-        bye    = "Ты снова жив. Иди к свету, он проведёт тебя дальше. Мы ещё встретимся.",
+        dark1  = "Тише, душа. Твой прежний путь окончен.",
+        dark2  = "Ты пришла издалека, из мира под чужими звёздами.",
+        dark3  = "Элуна услышала тебя во тьме и привела к нам.",
+        greet  = "Добро пожаловать на Лунную поляну. Под этой луной не бывает чужих.",
+        world  = "Этот мир зовётся Азерот. Его память меркнет, и кто-то переписывает её страницы.",
+        ritual = "Элуна, Мать-Луна! Даруй этой душе тело и путь!",
+        bye    = "Дыши, дитя. Ты снова живёшь. Иди за светом, он приведёт тебя туда, где тебя ждут.",
     },
 }
 
@@ -257,7 +259,7 @@ local function BeginScenes(player)
     end
 
     -- Наставница
-    On(elder, 1000,  say("dark1"))                    -- «Ты помнишь свет фар?»
+    On(elder, 1000,  say("dark1"))
     On(elder, 5000,  say("dark2"))
     On(elder, 9000,  say("dark3"))
     On(elder, 15000, function(c) c:EmoteState(0); say("greet")(c) end)            -- опускает руки
@@ -282,11 +284,12 @@ local function BeginScenes(player)
     player:AddAura(C.GHOST_AURA, player)
     player:AddAura(C.ROOT_AURA, player)
     player:SetRooted(true)
-    After(player, 3000, function(p) if Run(p) then p:AddAura(C.ROOT_AURA, p); p:SetRooted(true) end end)
-
-    After(player, 12000, function(p)
-        Sys(p, "Обнаружено: вы мертвы. Это нормально. Продолжаем.")
-        Sys(p, "Причина смерти: грузовик. Классика.")
+    -- Повтор через 3 с: сразу после загрузки клиент иногда теряет ауры и внешний вид
+    After(player, 3000, function(p)
+        if not Run(p) then return end
+        p:SetDisplayId(C.WISP_DISPLAY)
+        if not p:HasAura(C.GHOST_AURA) then p:AddAura(C.GHOST_AURA, p) end
+        p:AddAura(C.ROOT_AURA, p); p:SetRooted(true)
     end)
     After(player, 34000, function(p)
         DbSetPrologueDone(p:GetGUIDLow(), true)
@@ -295,11 +298,6 @@ local function BeginScenes(player)
         p:SetRooted(false)
         p:DeMorph()
         if p:GetLevel() < 2 then p:SetLevel(2) end
-        Sys(p, "Душа обретает тело.")
-        Sys(p, "Ритуал призыва завершён. Мир: Азерот. Уровень: " .. p:GetLevel() .. ". Знание истории: 0,5%.")
-    end)
-    After(player, 41000, function(p)
-        Sys(p, "Предупреждение: знания из игры «World of Warcraft» не засчитываются.")
     end)
 
     -- Свет переносит в Шаттрат
@@ -327,14 +325,6 @@ end
 OnRebirth = function(player)
     rebirth[player:GetGUIDLow()] = nil
     forceFaction[player:GetGUIDLow()] = nil
-    After(player, 2000, function(p)
-        if p:GetMapId() == 530 then
-            Sys(p, "Местоположение: Запределье. Да, это не Азерот. Да, мы в курсе.")
-        end
-    end)
-    After(player, 8000, function(p)
-        Sys(p, "Статус: «Призванный». Найдите того, кто вас ждёт.")
-    end)
 end
 
 ------------------------------------------------------------------------
@@ -415,7 +405,7 @@ local function OnCommand(_, player, command)
     DbEnsureRow(guidLow)
     DbSetPrologueDone(guidLow, false)
     Cleanup(player)
-    Sys(player, "Пролог перезапущен.")
+    player:SendBroadcastMessage("|cff88ff88[GM]|r Пролог перезапущен.")
     StartPrologue(player)
     return false
 end
