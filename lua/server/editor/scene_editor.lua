@@ -80,6 +80,8 @@ local function Describe(e, kind, i)
     if e.tag then s = s .. " [" .. e.tag .. "]" end
     if kind == "npc" then
         if e.ai then s = s .. " ИИ:" .. e.ai end
+        if e.equip then s = s .. " оружие " .. (e.equip[1] or 0) .. "/" .. (e.equip[2] or 0) .. "/" .. (e.equip[3] or 0) end
+        if e.auras then s = s .. " ауры " .. table.concat(e.auras, ",") end
         if e.cast then s = s .. " каст " .. e.cast .. " → " .. (e.castTarget == "self" and "себя" or "душу") ..
             ((e.castEvery or 0) > 0 and (" каждые " .. e.castEvery .. " с") or "") end
         if e.display then s = s .. " модель " .. e.display end
@@ -119,6 +121,7 @@ function Cmd.help(p)
 .scene npc <entry> [tag] | ring <entry> <n> <r> [анимация] | obj <entry>
 .scene sel | tag <имя> | emote <n> | emoteall <n> | model <id> | scale <n> | move | face | del
 .scene name <Имя> [; подпись] | cast <spell> [soul|self] [каждые N с]
+.scene equip main|off|ranged <предмет> | aura <spell> | show <spell>
 .scene ls | goto <id> | moveto [id] | saveas <id> | copy <id> <новый> | remove <id> | play <id>]==]):gmatch("[^\n]+") do
         Msg(p, line)
     end
@@ -281,6 +284,46 @@ function Cmd.cast(p, st, args)
     e.cast, e.castTarget, e.castEvery = spell, target, tonumber(args[3]) or 0
     Respawn(p, st, i) -- при пересоздании NPC сразу кастует (на тебя — как на душу)
     Msg(p, "Каст: " .. Describe(e, "npc", i))
+end
+
+-- Оружие выбранного NPC: .scene equip main|off|ranged <предмет> (0 — убрать)
+local EQUIP_SLOT = { main = 1, off = 2, ranged = 3 }
+function Cmd.equip(p, st, args)
+    local e, kind, i = Selected(p, st); if not e then return end
+    if kind ~= "npc" then Msg(p, "Оружие только у NPC.") return end
+    local slot, item = EQUIP_SLOT[(args[1] or ""):lower()], tonumber(args[2])
+    if not slot or not item then Msg(p, "Пример: .scene equip main 1899  (main — правая рука, off — левая, ranged — дальний бой; 0 — убрать)") return end
+    e.equip = e.equip or { 0, 0, 0 }
+    e.equip[slot] = item
+    Respawn(p, st, i)
+    Msg(p, "Оружие: " .. Describe(e, "npc", i))
+end
+
+-- Постоянная аура выбранного NPC: .scene aura <spell> — добавить или убрать (повторный вызов); .scene aura 0 — убрать все
+function Cmd.aura(p, st, args)
+    local e, kind, i = Selected(p, st); if not e then return end
+    if kind ~= "npc" then Msg(p, "Ауры только у NPC.") return end
+    local spell = tonumber(args[1])
+    if not spell then Msg(p, "Пример: .scene aura 31309  (ещё раз — убрать; 0 — убрать все)") return end
+    e.auras = e.auras or {}
+    if spell == 0 then e.auras = nil
+    else
+        local found
+        for k, a in ipairs(e.auras) do if a == spell then found = k end end
+        if found then table.remove(e.auras, found) else table.insert(e.auras, spell) end
+        if #e.auras == 0 then e.auras = nil end
+    end
+    Respawn(p, st, i)
+    Msg(p, "Ауры: " .. Describe(e, "npc", i))
+end
+
+-- Показать заклинание: выбранный NPC сцены кастует один раз на себя (в сцену не сохраняется)
+function Cmd.show(p, st, args)
+    local e, kind, i = Selected(p, st); if not e then return end
+    local spell = tonumber(args[1])
+    if kind ~= "npc" or not spell then Msg(p, "Пример: .scene show 24173  (выбранный NPC кастует один раз)") return end
+    local c = Unit(p, st.npcGuids[i])
+    if c then c:CastSpell(c, spell, true) end
 end
 
 function Cmd.ls(p)
@@ -582,7 +625,7 @@ function Cmd.stop(p, st, _, guidLow)
     Msg(p, "Редактирование закрыто, расставленное убрано.")
 end
 
-local NEEDS_SCENE = { anchor = 1, npc = 1, ring = 1, emoteall = 1, pick = 1, nudge = 1, name = 1, cast = 1, ai = 1, saveas = 1, obj = 1, sel = 1, tag = 1, emote = 1, model = 1,
+local NEEDS_SCENE = { equip = 1, aura = 1, show = 1, anchor = 1, npc = 1, ring = 1, emoteall = 1, pick = 1, nudge = 1, name = 1, cast = 1, ai = 1, saveas = 1, obj = 1, sel = 1, tag = 1, emote = 1, model = 1,
                       scale = 1, move = 1, face = 1, del = 1, list = 1, save = 1, stop = 1 }
 
 local function OnCommand(_, player, command)

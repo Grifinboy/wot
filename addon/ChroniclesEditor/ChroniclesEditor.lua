@@ -9,6 +9,7 @@
     «Телепорт» — все точки телепорта сервера с поиском, перемещение кликом, свои точки
     «Главы»    — точки главы (поставить/перенестись/удалить), сцена главы и её NPC, запуск и этапы
     «Путь»     — все места проекта по порядку сюжета: пролог → Шаттрат → главы; «Далее»/«Назад»
+  Кнопка «Армори» (или /arm) — справочник предметов, заклинаний, NPC и объектов (Armory.lua).
 ]]
 
 local ADDON = "ChroniclesEditor"
@@ -70,11 +71,18 @@ f:Hide()
 tinsert(UISpecialFrames, "ChroniclesEditorFrame") -- закрывается по Esc
 
 local close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
+-- Справочник предметов/заклинаний/NPC (Armory.lua)
+local armBtn = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+armBtn:SetWidth(64)
+armBtn:SetHeight(20)
+armBtn:SetPoint("TOPLEFT", f, "TOPLEFT", 16, -14)
+armBtn:SetText("Армори")
+armBtn:SetScript("OnClick", function() if SlashCmdList["CHRONICLESARMORY"] then SlashCmdList["CHRONICLESARMORY"]("") end end)
 close:SetPoint("TOPRIGHT", f, "TOPRIGHT", -6, -6)
 
 local title = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 title:SetPoint("TOP", f, "TOP", 0, -18)
-title:SetText("Хроники: билдер  |cff999999v0.3|r")
+title:SetText("Хроники: билдер  |cff999999v0.4|r")
 
 local function Page()
     local p = CreateFrame("Frame", nil, f)

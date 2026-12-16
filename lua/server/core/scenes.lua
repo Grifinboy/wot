@@ -8,7 +8,8 @@
       npcs = {
         { entry = 3030, x = .., y = .., z = .., o = .., tag = "elder", name = "Старейшина",
           display = 3816, scale = 1.1, emote = 468,
-          cast = 24173, castTarget = "soul", castEvery = 0 },   -- каст: на душу/на себя, повтор (сек)
+          cast = 24173, castTarget = "soul", castEvery = 0,     -- каст: на душу/на себя, повтор (сек)
+          equip = { 1234, 0, 0 }, auras = { 12345 } },          -- оружие (правая, левая, дальний бой), ауры
       },
       objects = {
         { entry = 180000, x = .., y = .., z = .., o = .. },
@@ -85,6 +86,12 @@ local function writeEntity(lines, e, isNpc)
             table.insert(parts, "cast = " .. e.cast)
             table.insert(parts, "castTarget = " .. string.format("%q", e.castTarget or "soul"))
             if e.castEvery and e.castEvery > 0 then table.insert(parts, "castEvery = " .. e.castEvery) end
+        end
+        if e.equip and (e.equip[1] or 0) + (e.equip[2] or 0) + (e.equip[3] or 0) > 0 then
+            table.insert(parts, string.format("equip = { %d, %d, %d }", e.equip[1] or 0, e.equip[2] or 0, e.equip[3] or 0))
+        end
+        if e.auras and #e.auras > 0 then
+            table.insert(parts, "auras = { " .. table.concat(e.auras, ", ") .. " }")
         end
     end
     table.insert(lines, "    { " .. table.concat(parts, ", ") .. " },")
@@ -239,6 +246,8 @@ function Scenes.ApplyNpc(c, e, phase, soul)
     if e.scale then c:SetScale(e.scale) end
     c:EmoteState(e.emote or 0)
     if phase then c:SetPhaseMask(phase, true) end
+    if e.equip then c:SetEquipmentSlots(e.equip[1] or 0, e.equip[2] or 0, e.equip[3] or 0) end -- оружие в руках
+    for _, a in ipairs(e.auras or {}) do c:AddAura(a, c) end                                    -- постоянные ауры
     Scenes.StartCast(c, e, soul)
     if e.ai and Chronicles.Ai then Chronicles.Ai.Enable(c, e.ai) end -- «живой» NPC (роль из ai/personas.lua)
 end
