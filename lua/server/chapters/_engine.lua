@@ -25,6 +25,8 @@ local C = {
     AGGRO_RANGE  = 30,      -- враги нападают на игроков/союзников в этом радиусе
     ALLY_RANGE   = 40,      -- союзники вступают в бой с врагами в этом радиусе
     ALLY_ASSIST  = 150,     -- и бегут на помощь игроку, если враг рядом с ним, а сами не дальше этого
+    ARRIVE_SPREAD = 4,    -- строй союзников у точки прибытия arrive не шире этого (м)
+    ARRIVE_AHEAD = 3,     -- на сколько впереди игрока (по взгляду точки arrive) встаёт строй
     ALLY_LEASH = 80,      -- союзник дальше этого от своего места бросает погоню и возвращается (allyLeash главы)
     ENEMY_FACTION = { horde = 11, alliance = 29 }, -- волны в главе Орды — сторона Штормграда, в главе Альянса — Оргриммара
     ALLY_POST    = true,    -- в начале этапа с точкой cp_<этап> бойцы-союзники идут к ней и держатся там
@@ -681,15 +683,28 @@ function Ch.Start(player, def)
         local data = Grounded(S.Load(def.scene), anchor:GetMap())
         local arrive = run.points.arrive
         local homes = {}
-        if arrive and data.anchor then
-            -- союзники появляются строем у точки прибытия и бегут на свои места в сцене
+        if arrive then
+            -- союзники появляются плотным строем у точки прибытия (чуть впереди игрока) и бегут на свои места в сцене.
+            -- Строй считается от центра самих союзников (не от якоря сцены) и ужат до ARRIVE_SPREAD м
+            local list, cx, cy = {}, 0, 0
             for _, e in ipairs(data.npcs) do
-                if e.tag and def.allies[e.tag] then
+                if e.tag and def.allies[e.tag] then list[#list + 1] = e; cx = cx + e.x; cy = cy + e.y end
+            end
+            if #list > 0 then
+                cx, cy = cx / #list, cy / #list
+                local far = 0
+                for _, e in ipairs(list) do far = math.max(far, Dist2({ GetX = function() return e.x end, GetY = function() return e.y end }, cx, cy)) end
+                local k = far > C.ARRIVE_SPREAD and C.ARRIVE_SPREAD / far or 1
+                local o = arrive.o or 0
+                local fx, fy = arrive.x + math.cos(o) * C.ARRIVE_AHEAD, arrive.y + math.sin(o) * C.ARRIVE_AHEAD
+                for _, e in ipairs(list) do
                     homes[e] = { x = e.x, y = e.y, z = e.z, o = e.o }
-                    e.x = arrive.x + (e.x - data.anchor.x)
-                    e.y = arrive.y + (e.y - data.anchor.y)
+                    e.x = fx + (e.x - cx) * k
+                    e.y = fy + (e.y - cy) * k
                     e.z = Ground(anchor:GetMap(), e.x, e.y, arrive.z)
+                    e.o = o
                 end
+                run:Warn(string.format("прибытие: %d союзников у arrive (%.1f, %.1f), бегут к сцене (%.1f, %.1f)", #list, fx, fy, cx, cy))
             end
         end
         local res = S.Spawn(anchor, data, nil, function(c, e)
