@@ -28,6 +28,7 @@ local SIDE_W = 150          -- ширина меню слева
 local CX = SIDE_W + 36      -- где начинается содержимое
 local CW = W - CX - 28      -- ширина содержимого
 local COL = math.floor((CW - 12) / 2) -- ширина колонки в двухколоночных разделах
+local RX = COL + 12                   -- где начинается правая колонка
 
 local state = { id = nil, map = nil, npcs = 0, objs = 0, selKind = "", selI = 0, rows = {}, pending = {} }
 local files, filesPending, fileSel = {}, {}, nil
@@ -311,6 +312,28 @@ local function DropItem(text, checked, fn)
     UIDropDownMenu_AddButton(info)
 end
 
+-- Ползунок (OptionsSliderTemplate): значение применяется, когда отпускаешь мышь
+local slN = 0
+local function Slider(x, y, w, min, max, step, label, onSet, tipTitle, tipText)
+    slN = slN + 1
+    local name = "ChroniclesEditorSlider" .. slN
+    local sl = CreateFrame("Slider", name, cur, "OptionsSliderTemplate")
+    sl:SetPoint("TOPLEFT", cur, "TOPLEFT", x, y)
+    sl:SetWidth(w)
+    sl:SetMinMaxValues(min, max)
+    sl:SetValueStep(step)
+    _G[name .. "Low"]:SetText(min)
+    _G[name .. "High"]:SetText(max)
+    local function Txt(v) _G[name .. "Text"]:SetText(label .. ": |cffffffff" .. (math.floor(v / step + 0.5) * step) .. "|r") end
+    sl:SetScript("OnValueChanged", function(self, v) Txt(v) end)
+    sl:SetScript("OnMouseUp", function(self) if onSet then onSet(math.floor(self:GetValue() / step + 0.5) * step) end end)
+    function sl:Set(v) self.quiet = true; self:SetValue(tonumber(v) or min); Txt(tonumber(v) or min); self.quiet = nil end
+    Tip(sl, tipTitle, tipText)
+    sl:Set(min)
+    return sl
+end
+
+
 ------------------------------------------------------------------------
 -- Шапка: что открыто сейчас, масштаб, свернуть, закрыть
 ------------------------------------------------------------------------
@@ -557,21 +580,24 @@ OnTab.route = function()
     Later(3, function() if route.waiting then routeHead:SetText(NO_SERVER) end end)
 end
 
+local RefreshChap -- раздел «Глава» (ниже)
 ------------------------------------------------------------------------
--- Раздел «Глава»
+-- Раздел «Глава»: главы | этапы и точки | выбранная точка, сцена главы, NPC, тест
 ------------------------------------------------------------------------
-cur = pages.chap
-local RefreshChap
-local TEAM_TITLE = { alliance = "Альянс", horde = "Орда" }
-local ptList, npcBtns, scnBtns = nil, {}, {}
-
 ChapterDump = function()
     chap.waiting = true
     Chapter("dump" .. ChapArg())
     Later(3, function() if chap.waiting and chap.head then chap.head:SetText(NO_SERVER) end end)
 end
+do
+cur = pages.chap
+local C1, C2 = 190, 220
+local X2 = C1 + 8
+local X3 = X2 + C2 + 8
+local C3 = CW - X3
+local TEAM_TITLE = { alliance = "Альянс", horde = "Орда" }
+local npcBtns, scnBtns = {}, {}
 local function AfterChange() Later(0.7, ChapterDump) end
-
 local function ChapOfTeam(team)
     local out = {}
     for _, c in ipairs(chap.list) do if c.team == team then out[#out + 1] = c end end
@@ -581,104 +607,108 @@ local function ChapOfTeam(team)
     end)
     return out
 end
-local function ChapLabel(c) return (c.level and c.level > 0 and ("ур. " .. c.level .. " — ") or "") .. c.title end
-
--- Выбор главы: фракция → глава (по уровню) → «Загрузить» (перенос к началу + сцена главы в редактор)
-local ddTeam = Drop(0, 0, 80, function()
-    for _, team in ipairs({ "alliance", "horde" }) do
-        DropItem(TEAM_TITLE[team], chap.team_pick == team, function()
-            chap.team_pick = team
-            if DB then DB.chapTeam = team end
-            chap.pick = nil
-            RefreshChap()
-        end)
-    end
-end)
-local ddChap = Drop(112, 0, 170, function()
-    for _, c in ipairs(ChapOfTeam(chap.team_pick or "horde")) do
-        DropItem(ChapLabel(c), chap.pick == c.id, function() chap.pick = c.id; RefreshChap() end)
-    end
-end)
 local function OpenChapScene()
     if not chap.scene then return end
     if chap.sceneExists then Do("edit " .. chap.scene) else Do("new " .. chap.scene) end
 end
-Btn("Загрузить", 90, 330, 0, function()
-    local list = ChapOfTeam(chap.team_pick or "horde")
-    local id = chap.pick or (list[1] and list[1].id)
-    if not id then return end
+local function Load(id)
     chap.id, chap.sel = id, nil
     if DB then DB.chapter = id end
-    Chapter("go " .. id)
+    ChapterDump()
+end
+
+-- Колонка 1: фракция и главы
+local teamBtns = {}
+local T2 = math.floor((C1 - 4) / 2)
+for i, team in ipairs({ "horde", "alliance" }) do
+    teamBtns[team] = Btn(TEAM_TITLE[team], T2, (i - 1) * (T2 + 4), 0, function()
+        chap.team_pick = team
+        if DB then DB.chapTeam = team end
+        RefreshChap()
+    end, TEAM_TITLE[team], "Главы этой фракции.")
+end
+local chapList = List(0, -28, C1, 17, function(c) Load(c.id) end, function(c)
+    local ok = c.total and c.total > 0 and c.set == c.total
+    local cnt = c.total and (" |cff" .. (ok and "88ff88" or "ff6060") .. c.set .. "/" .. c.total .. "|r") or ""
+    return (c.level and c.level > 0 and ("|cff999999" .. c.level .. "|r  ") or "") .. c.title .. cnt, c.id == chap.id,
+        ok and "INV_Misc_Book_09" or "INV_Misc_Book_08"
+end)
+Btn("К началу главы", C1, 0, -392, function()
+    if not chap.id then return end
+    Chapter("go " .. chap.id)
     Later(1.5, ChapterDump)
     chap.openScene = true
-    Later(3.5, function()
-        if chap.openScene and chap.scene then chap.openScene = false; OpenChapScene() end
-    end)
-end, "Загрузить главу", "Перенесёт к началу главы и откроет её сцену для правки (.chapter go).")
+    Later(3.5, function() if chap.openScene and chap.scene then chap.openScene = false; OpenChapScene() end end)
+end, "К началу главы", "Перенесёт к началу главы и откроет её сцену для правки (.chapter go).")
 
-local chapHead = Label("Глава не выбрана", 0, -30, "GameFontHighlight", CW)
+-- Колонка 2: дерево этапов и точек
+local chapHead = Label("Глава не выбрана", X2, 0, "GameFontNormal", C2)
 chap.head = chapHead
-local chapState = Label("", 0, -46, nil, CW)
-
--- Левая колонка: точки
-Header("Точки главы", 0, -68)
-ptList = List(0, -88, COL, 12, function(pt)
-    chap.sel = pt.name
-    if pt.set and chap.selClicked == pt.name then Chapter("goto " .. pt.name); AfterChange() end
-    chap.selClicked = pt.name
+local collapsed = {}
+local tree = List(X2, -18, C2, 20, function(it)
+    if it.stage then collapsed[it.stage] = not collapsed[it.stage]; RefreshChap() return end
+    if chap.sel == it.pt.name and it.pt.set then Chapter("goto " .. it.pt.name); AfterChange() end
+    chap.sel = it.pt.name
     RefreshChap()
-end, function(pt)
-    local extra = pt.set and ("  |cff999999" .. (pt.dist ~= "" and (pt.dist .. " м") or "") .. "|r") or "  |cffff6060не поставлена|r"
-    return pt.name .. extra, pt.name == chap.sel, pt.set and "INV_Misc_Map_01" or "INV_Misc_QuestionMark"
+end, function(it)
+    if it.stage then
+        local cur_ = chap.stage == it.stage
+        return (collapsed[it.stage] and "+ " or "- ") .. "|cff" .. (cur_ and "ffff00" or "ffd100") .. (it.title ~= "" and it.title or it.stage) ..
+            "|r |cff999999" .. (it.stage == "_other" and "" or it.stage) .. (cur_ and ", идёт" or "") .. "|r", false, cur_ and "Ability_Warrior_BattleShout" or "INV_Misc_Note_01"
+    end
+    local pt = it.pt
+    return "   " .. pt.name .. (pt.set and ("  |cff999999" .. (pt.dist ~= "" and (pt.dist .. " м") or "") .. "|r") or "  |cffff6060нет|r"),
+        pt.name == chap.sel, pt.set and "INV_Misc_Map_01" or "INV_Misc_QuestionMark"
 end)
-local ptDesc = Label("Клик — выбрать, второй клик — перенестись.", 0, -330, nil, COL)
-local function WithPoint(fn) return function() if chap.sel then fn(chap.sel) end end end
-local eRad = Edit(28, COL - 36, -350, "6", "Радиус точки", "Метры: насколько близко подойти, чтобы точка сработала.")
-Label("r", COL - 44, -354)
-Btn("Поставить здесь", 112, 0, -350, WithPoint(function(n)
-    Chapter("point " .. n .. " " .. (tonumber(Val(eRad)) or 6)); AfterChange()
-end), "Поставить точку здесь", "Выбранная точка встанет туда, где ты стоишь (.chapter point имя радиус).")
-Btn("Туда", 60, 116, -350, WithPoint(function(n) Chapter("goto " .. n); AfterChange() end),
-    "Перенестись", "Перенестись к выбранной точке (.chapter goto).")
-local bPtDel = ConfirmBtn("Удалить", COL, 0, -374, WithPoint(function(n) Chapter("delpoint " .. n); AfterChange() end),
-    "Удалить точку", "Удалить выбранную точку из файла (.chapter delpoint).")
 
--- Правая колонка: сцена главы, NPC, тест
-local RX = COL + 12
-Header("Сцена главы", RX, -68)
-local scnText = Label("", RX, -88, nil, COL)
-local bOpenScene = Btn("Открыть", 76, RX, -104, function() OpenChapScene(); ShowTab("scene") end,
-    "Открыть сцену главы", "Расстановка союзников главы. Откроется раздел «Сцена».")
-Btn("Сохранить", 80, RX + 80, -104, function() Do("save"); AfterChange() end, "Сохранить сцену", "Записать расстановку в файл (.scene save).")
-Btn("Убрать", 70, RX + 164, -104, function() Do("stop") end, "Убрать черновик", "Убрать NPC черновика из мира (.scene stop). Файл не меняется.")
-Label("Поставить NPC главы на моё место:", RX, -134)
-for i = 1, 6 do
-    local col, row = (i - 1) % 2, math.floor((i - 1) / 2)
-    npcBtns[i] = Btn("", math.floor((COL - 4) / 2), RX + col * (math.floor((COL - 4) / 2) + 4), -150 - row * 24, function(self)
-        if self.value then Do("npc " .. self.value.entry .. " " .. self.value.tag) end
-    end, "NPC главы", "Поставить NPC с меткой главы туда, где ты стоишь (.scene npc entry метка). Сначала открой сцену главы.")
-    npcBtns[i]:Hide()
-end
+-- Колонка 3: выбранная точка
+Header("Точка", X3, 0, C3)
+local ptText = Label("Выбери точку в дереве.", X3, -20, nil, C3)
+ptText:SetHeight(30); ptText:SetJustifyV("TOP")
+local function WithPoint(fn) return function() if chap.sel then fn(chap.sel) end end end
+local P2 = math.floor((C3 - 4) / 2)
+local slRad
+Btn("Туда", P2, X3, -52, WithPoint(function(n) Chapter("goto " .. n); AfterChange() end), "Перенестись", "К выбранной точке (.chapter goto).")
+Btn("Поставить здесь", P2, X3 + P2 + 4, -52, WithPoint(function(n)
+    Chapter("point " .. n .. " " .. math.floor(slRad:GetValue() + 0.5)); AfterChange()
+end), "Поставить точку здесь", "Туда, где ты стоишь, с радиусом ниже (.chapter point имя радиус).")
+slRad = Slider(X3 + 8, -92, C3 - 16, 2, 30, 1, "Радиус, м", nil, "Радиус", "Насколько близко подойти, чтобы точка сработала.")
+slRad:Set(6)
+ConfirmBtn("Удалить точку", C3, X3, -118, WithPoint(function(n) Chapter("delpoint " .. n); AfterChange() end),
+    "Удалить точку", "Убрать из файла точек (.chapter delpoint).")
+
+Header("Сцена главы", X3, -148, C3)
+local scnText = Label("", X3, -168, nil, C3)
+local bOpenScene = Btn("Открыть", P2, X3, -184, function() OpenChapScene(); ShowTab("scene") end,
+    "Открыть сцену главы", "Расстановка союзников. Откроется раздел «Сцена».")
+Btn("Сохранить", P2, X3 + P2 + 4, -184, function() Do("save"); AfterChange() end, "Сохранить сцену", "(.scene save)")
 for i = 1, 2 do
-    scnBtns[i] = Btn("", COL, RX, -226 - (i - 1) * 24, function(self)
+    scnBtns[i] = Btn("", C3, X3, -208 - (i - 1) * 24, function(self)
         if self.value then Do((chap.scenes[self.value] and "edit " or "new ") .. self.value); ShowTab("scene") end
     end, "Доп. сцена главы", "Например, лагерь, который появляется по ходу главы.")
     scnBtns[i]:Hide()
 end
 
-Header("Тест с этапа", RX, -282)
-local ddStage = Drop(RX, -302, 110, function()
+Header("Нужные NPC (на моё место)", X3, -262, C3)
+for i = 1, 4 do
+    local col, row = (i - 1) % 2, math.floor((i - 1) / 2)
+    npcBtns[i] = Btn("", P2, X3 + col * (P2 + 4), -282 - row * 24, function(self)
+        if self.value then Do("npc " .. self.value.entry .. " " .. self.value.tag) end
+    end, "NPC главы", "Поставить NPC с нужной меткой туда, где ты стоишь. Сначала открой сцену главы.")
+    npcBtns[i]:Hide()
+end
+
+Header("Тест", X3, -336, C3)
+local ddStage
+ddStage = Drop(X3, -356, C3 - 90, function()
     for _, st in ipairs(chap.stages) do
-        DropItem(st, chap.stagePick == st, function() chap.stagePick = st; RefreshChap() end)
+        DropItem(st, chap.stagePick == st, function() chap.stagePick = st; UIDropDownMenu_SetText(ddStage, st) end)
     end
 end)
-Btn("Тест", 60, RX + 146, -302, function()
+Btn("Тест", 50, X3 + C3 - 50, -356, function()
     if chap.stagePick then Chapter("test" .. ChapArg() .. " " .. chap.stagePick); Later(4, ChapterDump) end
-end, "Тест с этапа", "Перенесёт к месту этапа и запустит главу сразу с него (.chapter test глава этап).")
-Btn("Проверить главу", COL, RX, -330, function() Chapter("check" .. ChapArg()) end,
-    "Проверить главу", "Каких точек, сцен и NPC не хватает (.chapter check).")
-Label("|cff999999Для боя выключи режим GM: .gm off|r", RX, -360, nil, COL)
+end, "Тест с этапа", "Перенесёт к месту этапа и запустит главу с него (.chapter test глава этап).")
+Label("|cff999999Для боя выключи режим GM: .gm off|r", X3, -386, nil, C3)
 
 local function Fill(pool, items, text)
     for i, b in ipairs(pool) do
@@ -693,29 +723,41 @@ RefreshChap = function()
         for _, c in ipairs(chap.list) do if c.id == chap.id then chap.team_pick = c.team end end
         chap.team_pick = chap.team_pick or (DB and DB.chapTeam) or "horde"
     end
-    UIDropDownMenu_SetText(ddTeam, TEAM_TITLE[chap.team_pick] or "Фракция")
-    local pickC
-    for _, c in ipairs(chap.list) do if c.id == (chap.pick or chap.id) and c.team == chap.team_pick then pickC = c end end
-    UIDropDownMenu_SetText(ddChap, pickC and ChapLabel(pickC) or (#ChapOfTeam(chap.team_pick) > 0 and "Выбери главу" or "Нет глав"))
-    local hasStage = false
-    for _, st in ipairs(chap.stages) do if st == chap.stagePick then hasStage = true end end
-    if not hasStage then chap.stagePick = chap.stages[1] end
-    UIDropDownMenu_SetText(ddStage, chap.stagePick or "—")
+    for team, b in pairs(teamBtns) do
+        b:SetText(team == chap.team_pick and ("|cffffffff" .. TEAM_TITLE[team] .. "|r") or TEAM_TITLE[team])
+        if team == chap.team_pick then b:LockHighlight() else b:UnlockHighlight() end
+    end
+    chapList:Set(ChapOfTeam(chap.team_pick))
+    -- дерево: этап → его точки; точки без этапа — в конце
+    local byName, items, used = {}, {}, {}
+    for _, pt in ipairs(chap.pts) do byName[pt.name] = pt end
+    for _, st in ipairs(chap.stageInfo or {}) do
+        items[#items + 1] = { stage = st.id, title = st.title }
+        for _, n in ipairs(st.pts) do
+            if byName[n] then
+                used[n] = true
+                if not collapsed[st.id] then items[#items + 1] = { pt = byName[n] } end
+            end
+        end
+    end
+    local rest = {}
+    for _, pt in ipairs(chap.pts) do if not used[pt.name] then rest[#rest + 1] = pt end end
+    if #rest > 0 then
+        items[#items + 1] = { stage = "_other", title = "Другие точки" }
+        if not collapsed._other then for _, pt in ipairs(rest) do items[#items + 1] = { pt = pt } end end
+    end
+    tree:Set(items)
     if not chap.id then
-        chapHead:SetText("Выбери фракцию и главу и нажми «Загрузить»")
-        chapState:SetText("")
+        chapHead:SetText("Выбери главу слева")
     else
         local set = 0
         for _, pt in ipairs(chap.pts) do if pt.set then set = set + 1 end end
-        chapHead:SetText(string.format("%s  |cff999999(%s, карта %s)|r", chap.title or chap.id, chap.team == "horde" and "Орда" or "Альянс", chap.map or "?"))
-        chapState:SetText(string.format("Точек поставлено: %d из %d.   %s", set, #chap.pts,
-            (chap.stage and chap.stage ~= "") and ("|cff88ff88Идёт, этап «" .. chap.stage .. "»|r") or "Не запущена"))
+        chapHead:SetText((chap.title or chap.id) .. "  |cff999999точек " .. set .. "/" .. #chap.pts .. "|r")
     end
-    ptList:Set(chap.pts)
-    local selPt
-    for _, pt in ipairs(chap.pts) do if pt.name == chap.sel then selPt = pt end end
-    ptDesc:SetText(selPt and ("|cffffffff" .. selPt.name .. "|r — " .. selPt.desc .. (selPt.set and (", r " .. selPt.r) or ", |cffff6060не поставлена|r"))
-        or "Клик — выбрать, второй клик — перенестись.")
+    local selPt = chap.sel and byName[chap.sel]
+    ptText:SetText(selPt and ("|cffffffff" .. selPt.name .. "|r — " .. selPt.desc .. (selPt.set and "" or "  |cffff6060не поставлена|r"))
+        or "Выбери точку в дереве. Второй клик — перенестись.")
+    if selPt and selPt.r ~= "" then slRad:Set(selPt.r) end
     scnText:SetText(chap.scene and (chap.scene .. (chap.sceneExists and "  |cff88ff88есть|r" or "  |cffff6060ещё нет|r")) or "—")
     bOpenScene:SetText(chap.sceneExists and "Открыть" or "Создать")
     Fill(npcBtns, chap.npcs, function(v) return v.desc end)
@@ -723,10 +765,16 @@ RefreshChap = function()
     for id in pairs(chap.scenes) do extra[#extra + 1] = id end
     table.sort(extra)
     Fill(scnBtns, extra, function(id) return (chap.scenes[id] and "Доп. сцена: " or "Создать: ") .. id end)
+    local hasStage = false
+    for _, st in ipairs(chap.stages) do if st == chap.stagePick then hasStage = true end end
+    if not hasStage then chap.stagePick = chap.stages[1] end
+    UIDropDownMenu_SetText(ddStage, chap.stagePick or "—")
     UpdateContext()
 end
 OnTab.chap = ChapterDump
+end
 
+------------------------------------------------------------------------
 local Refresh, RefreshFiles, ShowSub, eScene -- раздел «Сцена» (ниже)
 ------------------------------------------------------------------------
 -- Раздел «Сцена»: список NPC | 3D-модель | свойства выбранного (как журнал маунтов)
@@ -738,27 +786,6 @@ local MX, MW = LC + 8, 170
 local IX = MX + MW + 8
 local IC = CW - IX
 local FL = 62 -- ширина подписей
-
--- Ползунок (OptionsSliderTemplate): значение применяется, когда отпускаешь мышь
-local slN = 0
-local function Slider(x, y, w, min, max, step, label, onSet, tipTitle, tipText)
-    slN = slN + 1
-    local name = "ChroniclesEditorSlider" .. slN
-    local sl = CreateFrame("Slider", name, cur, "OptionsSliderTemplate")
-    sl:SetPoint("TOPLEFT", cur, "TOPLEFT", x, y)
-    sl:SetWidth(w)
-    sl:SetMinMaxValues(min, max)
-    sl:SetValueStep(step)
-    _G[name .. "Low"]:SetText(min)
-    _G[name .. "High"]:SetText(max)
-    local function Txt(v) _G[name .. "Text"]:SetText(label .. ": |cffffffff" .. (math.floor(v / step + 0.5) * step) .. "|r") end
-    sl:SetScript("OnValueChanged", function(self, v) Txt(v) end)
-    sl:SetScript("OnMouseUp", function(self) if onSet then onSet(math.floor(self:GetValue() / step + 0.5) * step) end end)
-    function sl:Set(v) self.quiet = true; self:SetValue(tonumber(v) or min); Txt(tonumber(v) or min); self.quiet = nil end
-    Tip(sl, tipTitle, tipText)
-    sl:Set(min)
-    return sl
-end
 
 local EMOTES = { { 0, "Нет" }, { 468, "Руки вверх (поток силы)" }, { 26, "Стоит" }, { 333, "Боевая стойка" }, { 375, "Стойка, двуручное" },
     { 13, "Сидит" }, { 68, "На коленях" }, { 12, "Спит" }, { 65, "Мёртв" }, { 64, "Оглушён" }, { 10, "Танцует" },
@@ -1366,25 +1393,31 @@ local function OnScn(line)
         if DB then DB.routeCur = route.cur end
         RefreshRoute()
     elseif kind == "chl" then
-        table.insert(chap.listPending, { id = p[2], title = p[3], team = p[4], level = tonumber(p[5]) })
+        table.insert(chap.listPending, { id = p[2], title = p[3], team = p[4], level = tonumber(p[5]),
+            set = tonumber(p[6]), total = tonumber(p[7]), map = p[8] })
     elseif kind == "chlend" then
         chap.waiting = false
         chap.list, chap.listPending = chap.listPending, {}
         RefreshChap()
     elseif kind == "chnone" then
-        chap.id = nil; chap.pts = {}; chap.npcs = {}; chap.scenes = {}; chap.stages = {}
+        chap.id = nil; chap.pts = {}; chap.npcs = {}; chap.scenes = {}; chap.stages = {}; chap.stageInfo = {}
         RefreshChap()
     elseif kind == "chap" then
         chap.id, chap.title, chap.team, chap.map, chap.scene = p[2], p[3], p[4], p[5], p[6]
         chap.sceneExists, chap.stage = p[7] == "1", p[8]
-        chap.ptsPending, chap.npcsPending, chap.scenesPending = {}, {}, {}
+        chap.ptsPending, chap.npcsPending, chap.scenesPending, chap.stagePending = {}, {}, {}, {}
     elseif kind == "cpt" and chap.ptsPending then
         table.insert(chap.ptsPending, { name = p[2], set = p[3] == "1", desc = p[4] or "", dist = p[5] or "", r = p[6] or "" })
     elseif kind == "cnpc" and chap.npcsPending then
         table.insert(chap.npcsPending, { tag = p[2], entry = p[3], desc = p[4] or p[2] })
     elseif kind == "cscn" and chap.scenesPending then
         chap.scenesPending[p[2]] = p[3] == "1"
+    elseif kind == "cst" and chap.stagePending then
+        local pts = {}
+        for n in (p[4] or ""):gmatch("[^,]+") do pts[#pts + 1] = n end
+        table.insert(chap.stagePending, { id = p[2], title = p[3] or "", pts = pts })
     elseif kind == "chend" then
+        chap.stageInfo, chap.stagePending = chap.stagePending or {}, nil
         chap.pts, chap.npcs, chap.scenes = chap.ptsPending or {}, chap.npcsPending or {}, chap.scenesPending or {}
         chap.ptsPending, chap.npcsPending, chap.scenesPending = nil, nil, nil
         chap.stages = {}

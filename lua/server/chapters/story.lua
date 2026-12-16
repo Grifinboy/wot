@@ -172,7 +172,7 @@ function St.Build(data)
         quest = data.quest, start = data.start or (data.stages and data.stages[1] and data.stages[1].id),
         extraScenes = data.extraScenes, allies = data.allies or {}, reward = data.reward,
         tags = {}, npcs = data.npcs or {}, pointDesc = {}, points = {}, stageOrder = {},
-        stagePoint = data.stagePoint or {}, stages = {}, story = true,
+        stagePoint = data.stagePoint or {}, stages = {}, story = true, stageTitle = {},
         allyLeash = data.allyLeash, enemyFaction = data.enemyFaction,
     }
     for _, n in ipairs(data.npcs or {}) do def.tags[#def.tags + 1] = n.tag end
@@ -184,8 +184,22 @@ function St.Build(data)
             def.pointDefaults[p.name] = { x = p.x, y = p.y, z = p.z, o = p.o or 0, r = p.r or 6 }
         end
     end
+    -- точки каждого этапа (для дерева в билдере): из правил этапа, его cp_ и stagePoint
+    def.stagePoints = {}
+    for _, s in ipairs(data.stages or {}) do
+        local list, seen = {}, {}
+        local function add(n) if n and def.pointDesc[n] ~= nil and not seen[n] then seen[n] = true; list[#list + 1] = n end end
+        if s.id == def.start then add("arrive"); add("exit") end -- откуда начинается глава
+        add((data.stagePoint or {})[s.id]); add("cp_" .. s.id)
+        for _, rule in ipairs(s.rules or {}) do
+            add((rule.when or {}).point)
+            for _, a in ipairs(rule["do"] or {}) do add(a.point); add(a.from) end
+        end
+        def.stagePoints[s.id] = list
+    end
     for _, s in ipairs(data.stages or {}) do
         def.stageOrder[#def.stageOrder + 1] = s.id
+        def.stageTitle[s.id] = s.title
         def.stages[s.id] = function(r)
             for i, rule in ipairs(s.rules or {}) do
                 local w = rule.when or {}

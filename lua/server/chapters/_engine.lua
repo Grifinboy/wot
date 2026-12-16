@@ -892,7 +892,12 @@ local function OnCommand(_, p, command)
         local ids = {}
         for id in pairs(Ch.defs) do ids[#ids + 1] = id end
         table.sort(ids)
-        for _, id in ipairs(ids) do out({ "chl", id, Ch.defs[id].title or id, Ch.defs[id].team, Ch.defs[id].level or 0 }) end
+        for _, id in ipairs(ids) do
+            local cd = Ch.defs[id]
+            local cpts, set = Ch.LoadPoints(id), 0
+            for _, n in ipairs(cd.points or {}) do if cpts[n] then set = set + 1 end end
+            out({ "chl", id, cd.title or id, cd.team, cd.level or 0, set, #(cd.points or {}), cd.map or "" })
+        end
         out({ "chlend", #ids })
         local d = Ch.defs[words[3] or ""] or cur
         if not d then out({ "chnone" }) return false end
@@ -909,7 +914,18 @@ local function OnCommand(_, p, command)
         for _, t in ipairs(d.npcs or {}) do out({ "cnpc", t.tag, t.entry, t.desc or t.tag }) end
         for _, sid in ipairs(d.extraScenes or {}) do out({ "cscn", sid, (S and S.Exists(sid)) and 1 or 0 }) end
         local stages = {}
-        for _, st in ipairs(d.stageOrder or {}) do stages[#stages + 1] = st end
+        for _, st in ipairs(d.stageOrder or {}) do
+            stages[#stages + 1] = st
+            -- точки этапа: из .story; у Lua-глав — cp_<этап> и точка просмотра этапа
+            local list = (d.stagePoints or {})[st]
+            if not list then
+                list = {}
+                for _, n in ipairs({ (d.stagePoint or {})[st], "cp_" .. st }) do
+                    if n and (d.pointDesc or {})[n] ~= nil then list[#list + 1] = n end
+                end
+            end
+            out({ "cst", st, ((d.stageTitle or {})[st] or ""):gsub("[~|]", "/"), table.concat(list, ",") })
+        end
         out({ "chend", table.concat(stages, ",") })
         return false
     elseif sub == "list" then
