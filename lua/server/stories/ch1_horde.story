@@ -13,7 +13,7 @@
     "level": 4,
     "knowledge": 1.5
   },
-  "start": "camp_site",
+  "start": "arrival",
   "allies": {
     "grosh": {
       "faction": 29,
@@ -44,6 +44,24 @@
   ],
   "points": [
     {
+      "name": "arrive",
+      "desc": "прибытие: сюда переносит портал А'дала, отсюда группа бежит вниз",
+      "x": -2082.904,
+      "y": 7126.041,
+      "z": 34.53,
+      "o": 6.24,
+      "r": 6
+    },
+    {
+      "name": "cp_defense",
+      "desc": "поляна: тут группа держит первые волны",
+      "x": -2025.3,
+      "y": 7119.58,
+      "z": 22.747,
+      "o": 0,
+      "r": 8
+    },
+    {
       "name": "site_hill",
       "desc": "место: сухой холм"
     },
@@ -70,10 +88,20 @@
     {
       "name": "cp_camp",
       "desc": "воскрешение: лагерь"
+    },
+    {
+      "name": "cp_boss",
+      "desc": "лагерь: тут встречают Делейна",
+      "x": -1966.16,
+      "y": 7153.41,
+      "z": 21.847,
+      "o": 0,
+      "r": 6
     }
   ],
   "stagePoint": {
-    "boss": "cp_camp",
+    "defense": "cp_defense",
+    "boss": "cp_boss",
     "finale": "orgrim"
   },
   "enemies": {
@@ -110,111 +138,46 @@
   },
   "stages": [
     {
-      "id": "camp_site",
-      "title": "Место для лагеря",
+      "id": "arrival",
+      "title": "Прибытие",
       "rules": [
         {
           "when": {
-            "type": "start"
+            "type": "home",
+            "who": "grosh",
+            "timeout": 30
           },
           "do": [
             {
               "type": "say",
               "who": "grosh",
               "text": "Посмотрите на это небо. Синее. Живое.",
-              "delay": 2
+              "delay": 1
             },
             {
               "type": "say",
               "who": "grosh",
               "text": "Дренор умирал у нас на глазах. Здесь всё растёт само.",
-              "delay": 6
+              "delay": 5
             },
             {
               "type": "say",
               "who": "grosh",
-              "text": "Найдите место для лагеря: высоту, воду и укрытие.",
-              "delay": 10
-            }
-          ]
-        },
-        {
-          "when": {
-            "type": "area",
-            "point": "site_hill"
-          },
-          "do": [
-            {
-              "type": "credit",
-              "entry": 9100233
-            },
-            {
-              "type": "count",
-              "counter": "sites"
-            }
-          ]
-        },
-        {
-          "when": {
-            "type": "area",
-            "point": "site_water"
-          },
-          "do": [
-            {
-              "type": "credit",
-              "entry": 9100234
-            },
-            {
-              "type": "count",
-              "counter": "sites"
-            }
-          ]
-        },
-        {
-          "when": {
-            "type": "area",
-            "point": "site_ruins"
-          },
-          "do": [
-            {
-              "type": "credit",
-              "entry": 9100235
-            },
-            {
-              "type": "count",
-              "counter": "sites"
-            }
-          ]
-        },
-        {
-          "when": {
-            "type": "counter",
-            "counter": "sites",
-            "n": 3
-          },
-          "do": [
-            {
-              "type": "say",
-              "who": "grosh",
-              "text": "Холм у воды, руины за спиной. Здесь и встанем.",
-              "yell": true
-            },
-            {
-              "type": "scene",
-              "id": "ch1_horde_camp"
+              "text": "Тише. В камышах кто-то есть.",
+              "delay": 9
             },
             {
               "type": "stage",
-              "id": "camp",
-              "delay": 8
+              "id": "defense",
+              "delay": 12
             }
           ]
         }
       ]
     },
     {
-      "id": "camp",
-      "title": "Оборона лагеря",
+      "id": "defense",
+      "title": "Первые волны",
       "rules": [
         {
           "when": {
@@ -302,7 +265,104 @@
             {
               "type": "say",
               "who": "grosh",
-              "text": "Это были дозорные. За ними придёт их вожак."
+              "text": "Это были дозорные. Люди уже знают о нас."
+            },
+            {
+              "type": "say",
+              "who": "grosh",
+              "text": "Нам нужен лагерь, пока не пришёл их вожак.",
+              "delay": 4
+            },
+            {
+              "type": "stage",
+              "id": "camp_site",
+              "delay": 8
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "camp_site",
+      "title": "Место для лагеря",
+      "rules": [
+        {
+          "when": {
+            "type": "start"
+          },
+          "do": [
+            {
+              "type": "say",
+              "who": "grosh",
+              "text": "Найдите место для лагеря: высоту, воду и укрытие.",
+              "delay": 1
+            }
+          ]
+        },
+        {
+          "when": {
+            "type": "area",
+            "point": "site_hill"
+          },
+          "do": [
+            {
+              "type": "credit",
+              "entry": 9100233
+            },
+            {
+              "type": "count",
+              "counter": "sites"
+            }
+          ]
+        },
+        {
+          "when": {
+            "type": "area",
+            "point": "site_water"
+          },
+          "do": [
+            {
+              "type": "credit",
+              "entry": 9100234
+            },
+            {
+              "type": "count",
+              "counter": "sites"
+            }
+          ]
+        },
+        {
+          "when": {
+            "type": "area",
+            "point": "site_ruins"
+          },
+          "do": [
+            {
+              "type": "credit",
+              "entry": 9100235
+            },
+            {
+              "type": "count",
+              "counter": "sites"
+            }
+          ]
+        },
+        {
+          "when": {
+            "type": "counter",
+            "counter": "sites",
+            "n": 3
+          },
+          "do": [
+            {
+              "type": "say",
+              "who": "grosh",
+              "text": "Холм у воды, руины за спиной. Здесь и встанем.",
+              "yell": true
+            },
+            {
+              "type": "scene",
+              "id": "ch1_horde_camp"
             },
             {
               "type": "stage",

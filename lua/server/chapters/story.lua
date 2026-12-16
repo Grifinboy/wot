@@ -4,7 +4,7 @@
   Движок тот же (_engine.lua): этапы, точки, волны, перерождение. Описание формата — docs/story.md.
 
   Глава = этапы, у этапа — правила «когда → сделать».
-    when: start | area {point} | wave_cleared {wave} | health {who, pct} | counter {counter, n}
+    when: start | area {point} | home {who, timeout} (союзник дошёл до своего места) | wave_cleared {wave} | health {who, pct} | counter {counter, n}
     do:   say {who, text, yell} | wave {name, units = [{enemy, count}], from, march}
           spawn {entry, point, tag} | scene {id} | credit {entry} | count {counter}
           move {who, point} | retreat {who, point, after} | floor {who, pct} | cast {who, spell}
@@ -179,6 +179,10 @@ function St.Build(data)
     for _, p in ipairs(data.points or {}) do
         def.points[#def.points + 1] = p.name
         def.pointDesc[p.name] = p.desc
+        if p.x and p.y and p.z then -- координаты по умолчанию (пока точку не поставили в игре)
+            def.pointDefaults = def.pointDefaults or {}
+            def.pointDefaults[p.name] = { x = p.x, y = p.y, z = p.z, o = p.o or 0, r = p.r or 6 }
+        end
     end
     for _, s in ipairs(data.stages or {}) do
         def.stageOrder[#def.stageOrder + 1] = s.id
@@ -193,6 +197,7 @@ function St.Build(data)
                     RunActions(rr, rule["do"], story)
                 end
                 if w.type == "area" then r:OnArea(w.point, function(rr) fire(rr) end)
+                elseif w.type == "home" then r:OnHome(w.who or "grosh", function(rr) fire(rr) end, w.timeout or 30)
                 elseif w.type == "health" then r:OnHealthOf(w.who, w.pct or 50, function(rr) fire(rr) end)
                 end
             end

@@ -60,11 +60,19 @@ Ch.DIR = (src:match("^(.*)/[^/]+$") or "lua_scripts/chronicles/chapters") .. "/p
 ------------------------------------------------------------------------
 local function PointsPath(id) return Ch.DIR .. "/" .. id .. ".points" end
 
+-- Точки главы: из файла points, а недостающие — из координат по умолчанию в описании главы (pointDefaults)
 function Ch.LoadPoints(id)
+    local t = {}
     local chunk = loadfile(PointsPath(id))
-    if not chunk then return {} end
-    local ok, t = pcall(chunk)
-    return (ok and type(t) == "table") and t or {}
+    if chunk then
+        local ok, r = pcall(chunk)
+        if ok and type(r) == "table" then t = r end
+    end
+    local def = Ch.defs and Ch.defs[id]
+    for n, p in pairs(def and def.pointDefaults or {}) do
+        if not t[n] then t[n] = p end
+    end
+    return t
 end
 
 function Ch.SavePoints(id, pts)
@@ -103,8 +111,10 @@ function Ch.DefFor(player, map)
     end
 end
 
--- Где появляется группа: якорь сцены главы, иначе точка start, иначе nil
+-- Где появляется группа: точка arrive, иначе якорь сцены главы, иначе точка start, иначе nil
 function Ch.StartPos(def)
+    local arrive = Ch.LoadPoints(def.id).arrive -- точка прибытия (после портала А'дала), если задана
+    if arrive then return arrive end
     local S = Chronicles.Scenes
     if S and S.Exists(def.scene) then
         local data = S.Load(def.scene)
@@ -256,6 +266,12 @@ function Run:OnArea(name, fn, opts)
     if not p then return end
     local beacon = not (opts and opts.beacon == false) and self:Beacon(p) or nil
     table.insert(self.waits, { kind = "area", p = p, fn = fn, stage = self.stageGen, beacon = beacon })
+end
+
+-- Ждать, пока союзник (метка) дойдёт до своего места; timeout сек — сработать в любом случае
+function Run:OnHome(who, fn, timeout)
+    table.insert(self.waits, { kind = "home", who = who, fn = fn, stage = self.stageGen,
+        till = timeout and (self.tick + timeout * TICKS_PER_SEC) or nil })
 end
 
 -- Ждать, пока здоровье существа опустится до pct %
@@ -485,6 +501,11 @@ function Run:Step()
                     fire = p; break
                 end
             end
+        elseif w.kind == "home" then
+            local c = Who(self, w.who)
+            local home = c and (self.allyHome or {})[c:GetGUIDLow()]
+            if c and home and Dist2(c, home.x, home.y) <= 4 then fire = c
+            elseif w.till and self.tick >= w.till then fire = c or true end
         elseif w.kind == "hp" then
             local c = self:C(w.guid)
             if c and c:IsAlive() and c:GetHealthPct() <= w.pct then fire = c end
@@ -657,7 +678,29 @@ function Ch.Start(player, def)
     -- Сцена главы: союзники, декорации
     local S = Chronicles.Scenes
     if S and S.Exists(def.scene) then
-        local res = S.Spawn(anchor, Grounded(S.Load(def.scene), anchor:GetMap()), nil, function(c, e) run:SetupNpc(c, e) end)
+        local data = Grounded(S.Load(def.scene), anchor:GetMap())
+        local arrive = run.points.arrive
+        local homes = {}
+        if arrive and data.anchor then
+            -- союзники появляются строем у точки прибытия и бегут на свои места в сцене
+            for _, e in ipairs(data.npcs) do
+                if e.tag and def.allies[e.tag] then
+                    homes[e] = { x = e.x, y = e.y, z = e.z, o = e.o }
+                    e.x = arrive.x + (e.x - data.anchor.x)
+                    e.y = arrive.y + (e.y - data.anchor.y)
+                    e.z = Ground(anchor:GetMap(), e.x, e.y, arrive.z)
+                end
+            end
+        end
+        local res = S.Spawn(anchor, data, nil, function(c, e)
+            run:SetupNpc(c, e)
+            local h = homes[e]
+            if h then
+                if run.allyHome and run.allyHome[c:GetGUIDLow()] then run.allyHome[c:GetGUIDLow()] = h end
+                if c.SetWalk then c:SetWalk(false) end
+                c:MoveTo(2, h.x, h.y, h.z, true)
+            end
+        end)
         run.sceneGuids = res.guids
     else
         run:Warn("нет сцены " .. def.scene .. " — союзники не расставлены (.scene new " .. def.scene .. ")")
