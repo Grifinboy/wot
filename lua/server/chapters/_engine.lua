@@ -35,6 +35,8 @@ local C = {
     -- Маяки на целях «дойти до точки»: светящийся огонёк над точкой, гаснет, когда цель выполнена.
     -- Вид меняется в игре: .chapter beacon <заклинание> (аура-сияние), .chapter beacon model <модель>
     -- (сохраняется в chapters/points/_beacon.cfg). Карты Чёрных топей в клиенте 3.3.5a нет — метки на M невозможны.
+    EXIT_PORTAL  = 9100032, -- портал назад в Шаттрат у начала главы (0 — не ставить); точка exit главы, иначе за спиной у начала
+    EXIT_DIST    = 6,
     BEACON       = true,
     BEACON_DISPLAY = 10045, -- огонёк (как душа в прологе)
     BEACON_SCALE = 1.5,
@@ -619,12 +621,23 @@ function Ch.Start(player, def)
     else
         run:Warn("нет сцены " .. def.scene .. " — союзники не расставлены (.scene new " .. def.scene .. ")")
     end
+    -- Выход: портал в Шаттрат у начала главы — уйти можно в любой момент (сдать «Начало начал» А'далу, отдохнуть)
+    local sp = run.points.exit or Ch.StartPos(def)
+    if C.EXIT_PORTAL > 0 and sp then
+        local o = sp.o or 0
+        local d = run.points.exit and 0 or C.EXIT_DIST
+        local x, y = sp.x - math.cos(o) * d, sp.y - math.sin(o) * d
+        local go = anchor:SummonGameObject(C.EXIT_PORTAL, x, y, Ground(anchor:GetMap(), x, y, sp.z), o, 0)
+        if go then run.exitGuid = go:GetGUID() end
+    end
     run:Stage(def.start or "start")
     return run
 end
 
 function Ch.Stop(run)
     run:Despawn(run.spawned)
+    local exit = run.exitGuid and run:Get(run.exitGuid)
+    if exit then exit:Despawn() end
     local S = Chronicles.Scenes
     if S and run.anchorObj then S.Despawn(run.anchorObj, run.sceneGuids) end
     local a = run:C(run.anchorGuid)
