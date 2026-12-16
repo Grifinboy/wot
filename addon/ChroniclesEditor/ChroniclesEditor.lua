@@ -220,6 +220,14 @@ local function ConfirmBtn(text, w, x, y, action, tipTitle, tipText)
     return b
 end
 
+-- Подтверждение окном игры (StaticPopup)
+StaticPopupDialogs["CHRONICLES_EDITOR_CONFIRM"] = {
+    text = "%s", button1 = YES or "Да", button2 = NO or "Нет",
+    OnAccept = function(self, data) if data then data() end end,
+    timeout = 0, whileDead = 1, hideOnEscape = 1,
+}
+local function Confirm(text, fn) StaticPopup_Show("CHRONICLES_EDITOR_CONFIRM", text, nil, fn) end
+
 -- Прокручиваемый список: колесо мыши, полоса «n–m из k», выделение строки
 local function List(x, y, w, rows, onClick, render)
     local L = { offset = 0, items = {}, rows = {}, sel = nil }
@@ -537,49 +545,70 @@ Btn("Окно", 60, 120, -9, function() mini:Hide(); f:Show(); if DB then DB.min
     "Развернуть", "Открыть билдер целиком.", mini)
 
 ------------------------------------------------------------------------
--- Раздел «Путь»
+-- Раздел «Путь»: список мест по сюжету | выбранное место
 ------------------------------------------------------------------------
-cur = pages.route
 local RefreshRoute
-local routeHead = Label("Все места по порядку сюжета. Клик — выбрать, второй клик — перенестись.", 0, 0, nil, CW)
-route.head = routeHead
+do
+cur = pages.route
+local LW = 400
+local RX2 = LW + 12
+local RW = CW - RX2
 local function RouteGo(i)
     if not route.items[i] then return end
     route.sel = i
     Send(".route go " .. i)
     RefreshRoute()
 end
-local routeList = List(0, -18, CW, 17, function(it, idx)
-    if route.sel == idx then RouteGo(idx) else route.sel = idx; RefreshRoute() end
-end, function(it, idx)
-    local items = route.items
-    local head = (idx == 1 or items[idx - 1].section ~= it.section) and ("|cffffd100" .. it.section .. "|r · ") or "    "
-    local tail = it.ok and ("  |cff999999" .. it.map .. "|r") or ("  |cffff6060" .. it.note .. "|r")
-    local here = (idx == route.cur) and "|cff88ff88> |r" or ""
-    return here .. idx .. ". " .. head .. it.title .. tail, idx == route.sel
-end)
-local routeNow = Label("", 0, -350, "GameFontHighlight", CW)
+local routeList
 local function Step(dir)
     local i = (route.cur > 0 and route.cur or route.sel) + dir
     while route.items[i] and not route.items[i].canGo do i = i + dir end
     if route.items[i] then routeList:Show(i); RouteGo(i) end
 end
-Btn("<< Назад", 110, 0, -372, function() Step(-1) end, "Назад", "К предыдущему месту сюжета.")
-Btn("Перейти", 110, 116, -372, function() if route.sel > 0 then RouteGo(route.sel) end end, "Перейти", "К выбранному месту (.route go N).")
-Btn("Далее >>", 110, 232, -372, function() Step(1) end, "Далее", "К следующему месту сюжета.")
-Btn("Обновить", 90, CW - 90, -372, function() Send(".route") end, "Обновить", "Заново запросить список мест (.route).")
+local H2 = math.floor((LW - 4) / 2)
+Btn("<< Назад", H2, 0, 0, function() Step(-1) end, "Назад", "К предыдущему поставленному месту сюжета.")
+Btn("Далее >>", H2, H2 + 4, 0, function() Step(1) end, "Далее", "К следующему поставленному месту сюжета.")
+routeList = List(0, -28, LW, 20, function(it, idx)
+    if route.sel == idx then RouteGo(idx) else route.sel = idx; RefreshRoute() end
+end, function(it, idx)
+    local items = route.items
+    local head = (idx == 1 or items[idx - 1].section ~= it.section) and ("|cffffd100" .. it.section .. "|r · ") or "    "
+    local icon = (idx == route.cur) and "Ability_Warrior_BattleShout" or (it.ok and "INV_Misc_Map_01" or "INV_Misc_QuestionMark")
+    return idx .. ". " .. head .. it.title, idx == route.sel, icon
+end)
+route.head = Label("", 0, -420, "GameFontDisableSmall", LW)
+
+Header("Место", RX2, 0, RW)
+local rTitle = Label("Выбери место в списке.", RX2, -22, "GameFontHighlight", RW)
+local rMap = Label("", RX2, -42, nil, RW)
+local rNote = Label("", RX2, -60, "GameFontDisableSmall", RW)
+rNote:SetHeight(40); rNote:SetJustifyV("TOP")
+Btn("Перенестись", RW, RX2, -108, function() if route.sel > 0 then RouteGo(route.sel) end end,
+    "Перенестись", "К выбранному месту (.route go N). Второй клик по строке делает то же.")
+Btn("Отметить текущим", RW, RX2, -134, function()
+    if route.sel > 0 then route.cur = route.sel; if DB then DB.routeCur = route.cur end; RefreshRoute() end
+end, "Отметить текущим", "«Далее» и «Назад» поведут отсюда.")
+Btn("Обновить список", RW, RX2, -170, function() Send(".route") end, "Обновить", "Заново запросить места (.route).")
+local rNow = Label("", RX2, -204, nil, RW)
 
 RefreshRoute = function()
     routeList:Set(route.items)
+    local it = route.items[route.sel]
+    rTitle:SetText(it and (route.sel .. ". " .. it.section .. " · " .. it.title) or "Выбери место в списке.")
+    rMap:SetText(it and (it.map ~= "" and it.map or "") or "")
+    rNote:SetText(it and (it.ok and "|cff88ff88поставлено|r" or ("|cffff6060" .. it.note .. "|r")) or "")
     local c = route.items[route.cur]
-    routeNow:SetText(c and ("Сейчас: " .. route.cur .. ". " .. c.section .. " · " .. c.title) or "Нажми «Далее», чтобы начать с первого места")
+    rNow:SetText(c and ("|cffffff00Сейчас:|r " .. route.cur .. ". " .. c.title) or "Нажми «Далее», чтобы начать с первого места")
 end
 OnTab.route = function()
     route.waiting = true
     Send(".route")
-    Later(3, function() if route.waiting then routeHead:SetText(NO_SERVER) end end)
+    route.head:SetText("")
+    Later(3, function() if route.waiting then route.head:SetText(NO_SERVER) end end)
+end
 end
 
+------------------------------------------------------------------------
 local RefreshChap -- раздел «Глава» (ниже)
 ------------------------------------------------------------------------
 -- Раздел «Глава»: главы | этапы и точки | выбранная точка, сцена главы, NPC, тест
@@ -1241,104 +1270,158 @@ OnTab.scene = function() Scene("ls"); Scene("dump") end
 end
 
 ------------------------------------------------------------------------
--- Раздел «Телепорт»
+-- Раздел «Телепорт»: поиск и список | быстрые места, мои координаты, свои точки
 ------------------------------------------------------------------------
+local RefreshTele, ShowPos, lastPos
+do
 cur = pages.tele
-local RefreshTele
-local eFind = Edit(170, 0, 0, "", "Поиск", "Часть имени точки телепорта, латиницей. Enter — искать.")
+local LW = 330
+local RX2 = LW + 12
+local RW = CW - RX2
+local eFind = Edit(LW - 120, 0, 0, "", "Поиск", "Часть имени точки телепорта, латиницей. Enter — искать.")
 local function Find() Scene("telelist " .. Val(eFind)) end
 eFind:SetScript("OnEnterPressed", function(self) self:ClearFocus(); Find() end)
-Btn("Найти", 64, 184, 0, Find, "Найти", "(.scene telelist текст)")
-Btn("Все", 46, 250, 0, function() eFind:SetText(""); Find() end, "Все точки", "")
-local function Go(name) return function() Send(".tele " .. name) end end
-local QUICK = { { "Шаттрат", "Shattrath" }, { "Чёрные топи", "TheBlackMorass" }, { "Ремул", "ShrineOfRemulos" },
-    { "Лунная поляна", "Moonglade" }, { "Кузня Душ", "TheForgeOfSoulsInstance" }, { "GM-остров", "GMIsland" } }
-for i, q in ipairs(QUICK) do
-    local col, row = (i - 1) % 3, math.floor((i - 1) / 3)
-    Btn(q[1], 112, CW - 340 + col * 114 + 2, -26 - row * 24, Go(q[2]), q[1], "(.tele " .. q[2] .. ")")
-end
-local teleList = List(0, -78, CW, 14, function(r) Send(".tele " .. r.name) end, function(r)
-    return r.name .. "   |cff999999" .. r.mapName .. "|r", false
+Btn("Найти", 56, LW - 106, 0, Find, "Найти", "(.scene telelist текст)")
+Btn("Все", 46, LW - 46, 0, function() eFind:SetText(""); Find() end, "Все точки", "")
+local teleSummary = Label("", 0, -26, "GameFontDisableSmall", LW)
+local teleList = List(0, -40, LW, 20, function(r) Send(".tele " .. r.name) end, function(r)
+    return r.name .. "   |cff999999" .. r.mapName .. "|r", false, "Spell_Arcane_TeleportShattrath"
 end)
-local teleSummary = Label("Клик по строке — перенестись", 0, -28, nil, CW - 350)
 
-Header("Свои точки", 0, -362, COL)
-local eNewTele = Edit(COL - 8, 0, -382, "", "Имя точки", "Латиницей, без пробелов.")
-Btn("Сохранить место", 120, 0, -406, function()
+-- быстрые места
+local function Go(name) return function() Send(".tele " .. name) end end
+local Q3 = math.floor((RW - 8) / 3)
+Btn("Шаттрат", Q3, RX2, 0, Go("Shattrath"), "Шаттрат", "(.tele Shattrath)")
+Btn("Чёрные топи", Q3, RX2 + Q3 + 4, 0, Go("TheBlackMorass"), "Чёрные топи", "(.tele TheBlackMorass)")
+local ddQuick = Drop(RX2 + (Q3 + 4) * 2, 0, Q3 - 34, function()
+    for _, q in ipairs({ { "Святилище Ремула", "ShrineOfRemulos" }, { "Лунная поляна", "Moonglade" },
+        { "Кузня Душ", "TheForgeOfSoulsInstance" }, { "GM-остров", "GMIsland" } }) do
+        DropItem(q[1], false, function() Send(".tele " .. q[2]) end)
+    end
+end)
+UIDropDownMenu_SetText(ddQuick, "Ещё…")
+
+-- мои координаты
+Header("Мои координаты", RX2, -36, RW)
+local posText = Label("Нажми «Обновить».", RX2, -56, "GameFontHighlight", RW)
+posText:SetHeight(30); posText:SetJustifyV("TOP")
+local posFormat = "plain"
+local function PosString()
+    local p = lastPos
+    if not p then return nil end
+    if posFormat == "lua" then
+        return string.format("{ map = %s, x = %s, y = %s, z = %s, o = %s }", p.map, p.x, p.y, p.z, p.o)
+    end
+    return string.format("map %s  x %s  y %s  z %s  o %s  (зона %s)", p.map, p.x, p.y, p.z, p.o, p.zone)
+end
+ShowPos = function()
+    local p = lastPos
+    if not p then return end
+    posText:SetText(string.format("x %s  y %s  z %s  o %s|nкарта %s, зона %s", p.x, p.y, p.z, p.o, p.map, p.zone))
+end
+local R3 = math.floor((RW - 8) / 3)
+Btn("Обновить", R3, RX2, -90, function() Scene("where") end, "Мои координаты", "(.scene where)")
+Btn("В чат", R3, RX2 + R3 + 4, -90, function()
+    local t = PosString()
+    if t then ChatFrame_OpenChat(t) end
+end, "Копировать в чат", "Вставит координаты в строку чата: выдели и Ctrl+C, или отправь себе.")
+local bFmt
+bFmt = Btn("Как текст", R3, RX2 + (R3 + 4) * 2, -90, function()
+    posFormat = (posFormat == "plain") and "lua" or "plain"
+    bFmt:SetText(posFormat == "plain" and "Как текст" or "Как Lua")
+end, "Формат для «В чат»", "Текстом или таблицей Lua (для кода).")
+
+-- свои точки (имена запоминаются в аддоне)
+Header("Свои точки", RX2, -126, RW)
+local myList
+local function MyTeles()
+    if not DB then return {} end
+    DB.myTeles = DB.myTeles or {}
+    return DB.myTeles
+end
+myList = List(RX2, -146, RW, 10, function(r) Send(".tele " .. r.name); myList.sel = r.name; myList:Refresh() end, function(r)
+    return r.name, r.name == myList.sel, "INV_Misc_Rune_01"
+end)
+local eNewTele = Edit(RW - 136, RX2, -352, "", "Имя точки", "Латиницей, без пробелов.")
+Btn("+ Сохранить здесь", 124, RX2 + RW - 124, -352, function()
     local name = Val(eNewTele):gsub("%s", "_")
     if name == "" then return end
     Send(".tele add " .. name)
-    eFind:SetText(name)
-    Later(1.5, Find)
+    local list = MyTeles()
+    table.insert(list, { name = name })
+    myList:Set(list)
+    eNewTele:SetText("")
 end, "Сохранить это место", "Новая точка телепорта на твоём месте (.tele add имя).")
-ConfirmBtn("Удалить", COL - 124, 124, -406, function()
-    local name = Val(eNewTele)
-    if name == "" then return end
-    Send(".tele del " .. name)
-    Later(1.5, Find)
-end, "Удалить точку", "Удалить точку телепорта с этим именем (.tele del имя).")
-
-Header("Мои координаты", RX, -362, COL)
-local ePos = Edit(COL - 8, RX, -382, "", "Координаты", "Выделены — нажми Ctrl+C, чтобы скопировать.")
-ePos:SetScript("OnEditFocusGained", function(self) self:HighlightText() end)
-local posFormat, lastPos = "plain", nil
-local function ShowPos()
-    if not lastPos then return end
-    local p = lastPos
-    local text
-    if posFormat == "lua" then
-        text = string.format("{ map = %s, x = %s, y = %s, z = %s, o = %s }", p.map, p.x, p.y, p.z, p.o)
-    else
-        text = string.format("map %s  x %s  y %s  z %s  o %s  (зона %s)", p.map, p.x, p.y, p.z, p.o, p.zone)
-    end
-    ePos:SetText(text)
-    ePos:SetFocus()
-    ePos:HighlightText()
-end
-Btn("Получить", 90, RX, -406, function() Scene("where") end, "Мои координаты", "(.scene where)")
-local bFmt
-bFmt = Btn("Формат: текст", COL - 96, RX + 96, -406, function()
-    posFormat = (posFormat == "plain") and "lua" or "plain"
-    bFmt:SetText(posFormat == "plain" and "Формат: текст" or "Формат: Lua")
-    ShowPos()
-end, "Формат", "Текстом (как в чат) или таблицей Lua (для кода).")
+Btn("Удалить выбранную", RW, RX2, -378, function()
+    local name = myList.sel
+    if not name then return end
+    Confirm("Удалить точку телепорта «" .. name .. "»?\n(.tele del " .. name .. ")", function()
+        Send(".tele del " .. name)
+        local list = MyTeles()
+        for i = #list, 1, -1 do if list[i].name == name then table.remove(list, i) end end
+        myList.sel = nil
+        myList:Set(list)
+    end)
+end, "Удалить точку", "Удалить выбранную свою точку (.tele del имя), с подтверждением.")
 
 RefreshTele = function()
     teleSummary:SetText(#teles == 0 and "Ничего не найдено" or
         string.format("Найдено: %d%s. Клик — перенестись", #teles, #teles >= 300 and "+ (уточни поиск)" or ""))
     teleList.offset = 0
     teleList:Set(teles)
+    myList:Set(MyTeles())
 end
-OnTab.tele = function() if #teles == 0 then Scene("telelist") end end
+OnTab.tele = function() if #teles == 0 then Scene("telelist") end; myList:Set(MyTeles()) end
+end
 
 ------------------------------------------------------------------------
--- Раздел «Сервис»
+-- Раздел «Сервис»: блоки Игрок, Сервер, Окно
 ------------------------------------------------------------------------
+do
 cur = pages.tools
-Header("Прогресс персонажа (выбранного игрока или твой)", 0, 0, CW)
-ConfirmBtn("Пройти главы заново", 200, 0, -22, function() Send(".progress chapters"); Later(3, ChapterDump) end,
-    "Пройти главы заново", "Сбросить главы, пролог останется пройденным (.progress chapters).")
-ConfirmBtn("Сбросить всё (с пролога)", 200, 206, -22, function() Send(".progress all"); Later(3, ChapterDump) end,
-    "Сбросить всё", "Весь прогресс Хроник с самого пролога (.progress all).")
+local function Block(x, y, w, h, titleText)
+    local b = CreateFrame("Frame", nil, pages.tools)
+    b:SetPoint("TOPLEFT", pages.tools, "TOPLEFT", x, y)
+    b:SetWidth(w); b:SetHeight(h)
+    b:SetBackdrop(PANEL)
+    local pt = b:CreateTexture(nil, "BACKGROUND")
+    pt:SetTexture(AF .. "UI-Achievement-Parchment-Horizontal")
+    pt:SetPoint("TOPLEFT", b, "TOPLEFT", 4, -4); pt:SetPoint("BOTTOMRIGHT", b, "BOTTOMRIGHT", -4, 4)
+    pt:SetAlpha(0.6)
+    local t = b:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    t:SetPoint("TOPLEFT", b, "TOPLEFT", 12, -10)
+    t:SetText(titleText)
+    cur = b
+    return b
+end
+local BW = math.floor((CW - 12) / 2)
+local B2 = math.floor((BW - 30) / 2)
+Block(0, 0, CW, 110, "Игрок (выбранный в цель или ты сам)")
+Btn("Пройти главы заново", B2, 12, -34, function()
+    Confirm("Сбросить главы? Пролог останется пройденным.\n(.progress chapters)", function() Send(".progress chapters"); Later(3, ChapterDump) end)
+end, "Пройти главы заново", "Команда: .progress chapters. С подтверждением.")
+Btn("Сбросить всё (с пролога)", B2, 12 + B2 + 6, -34, function()
+    Confirm("Сбросить весь прогресс Хроник с самого пролога?\n(.progress all)", function() Send(".progress all"); Later(3, ChapterDump) end)
+end, "Сбросить всё", "Команда: .progress all. С подтверждением.")
+Btn("Пролог за Орду", B2, 12, -64, function() Send(".prologue horde") end, "Пролог за Орду", "Команда: .prologue horde")
+Btn("Пролог за Альянс", B2, 12 + B2 + 6, -64, function() Send(".prologue alliance") end, "Пролог за Альянс", "Команда: .prologue alliance")
 
-Header("Пролог", 0, -62, CW)
-Btn("Пролог за Орду", 200, 0, -84, function() Send(".prologue horde") end, "Пролог за Орду", "Сцена prologue_horde, затем Шаттрат (.prologue horde).")
-Btn("Пролог за Альянс", 200, 206, -84, function() Send(".prologue alliance") end, "Пролог за Альянс", "Сцена prologue_alliance, затем Шаттрат (.prologue alliance).")
-
-Header("Сервер", 0, -124, CW)
-Btn("Проверить сервер", 200, 0, -146, function() Send(".chron") end,
-    "Проверить сервер", "Какая версия кода загружена и работают ли главы (.chron).")
-Btn("Перечитать сюжеты", 200, 206, -146, function() Send(".story reload"); Later(1.5, ChapterDump) end,
+Block(0, -122, BW, 150, "Сервер")
+Btn("Проверить сервер", BW - 24, 12, -34, function() Send(".chron") end, "Проверить сервер", "Какая версия кода загружена, работают ли главы (.chron).")
+Btn("Перечитать сюжеты", BW - 24, 12, -60, function() Send(".story reload"); Later(1.5, ChapterDump) end,
     "Перечитать сюжеты", "Заново прочитать файлы .story без reload ale (.story reload).")
-Label("Если сервер не отвечает или команды «не существует»: на сервере |cffffffffcd ~/wot && git pull|r, " ..
-    "в консоли worldserver |cffffffffreload ale|r. Аддон обновляется отдельно: скачай его в веб-панели " ..
-    "(«Аддон») и замени папку Interface\\AddOns\\ChroniclesEditor.", 0, -182, nil, CW)
+Label("|cff999999Команды «не существует»? На сервере: cd ~/wot && git pull, в консоли worldserver: reload ale.|r", 12, -92, nil, BW - 24)
 
-Header("Окно", 0, -240, CW)
-Btn("Сбросить положение", 200, 0, -262, function()
+Block(BW + 12, -122, BW, 150, "Окно")
+Btn("Сбросить положение", BW - 24, 12, -34, function()
     f:ClearAllPoints(); f:SetPoint("CENTER", UIParent, "CENTER", 0, 0); SetScale(1)
     if DB then DB.pos = nil end
 end, "Сбросить окно", "В центр экрана, обычный размер.")
+local W2 = math.floor((BW - 30) / 2)
+Btn("Мельче", W2, 12, -60, function() SetScale(f:GetScale() - 0.1) end, "Мельче", "Как A− в шапке.")
+Btn("Крупнее", W2, 12 + W2 + 6, -60, function() SetScale(f:GetScale() + 0.1) end, "Крупнее", "Как A+ в шапке.")
+Label("|cff999999Аддон обновляется отдельно: скачай в веб-панели («Аддон»), замени папку Interface\\AddOns\\ChroniclesEditor и /reload.|r", 12, -92, nil, BW - 24)
+end
 
 ------------------------------------------------------------------------
 -- Разбор ответа сервера: строки [SCN]... (разделитель ~)
@@ -1385,7 +1468,7 @@ local function OnScn(line)
         table.insert(route.pending, { section = p[3], title = p[4], map = p[5] or "", ok = p[6] == "1", canGo = p[7] == "1", note = p[8] or "" })
     elseif kind == "rtend" then
         route.waiting = false
-        routeHead:SetText("Все места по порядку сюжета. Клик — выбрать, второй клик — перенестись.")
+        route.head:SetText("")
         route.items, route.pending = route.pending, {}
         RefreshRoute()
     elseif kind == "rtcur" then
