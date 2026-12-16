@@ -652,5 +652,12 @@ local function OnCommand(_, player, command)
     return false
 end
 
-RegisterPlayerEvent(EV_COMMAND, OnCommand)
+-- Ошибка в команде не должна превращаться в «команда не существует» от ядра: показать её GM
+RegisterPlayerEvent(EV_COMMAND, function(e, player, command, ...)
+    local ok, res = pcall(OnCommand, e, player, command, ...)
+    if ok then return res end
+    print("[Chronicles] ошибка команды «" .. tostring(command) .. "»: " .. tostring(res))
+    if player then player:SendBroadcastMessage("|cffff4040[Ошибка]|r ." .. tostring(command) .. ": " .. tostring(res)) end
+    return false
+end)
 print("[Chronicles] scene_editor.lua loaded")

@@ -33,7 +33,7 @@ local function StopRunOf(player)
     for _, p in ipairs(run:Players()) do
         if p:GetGUIDLow() ~= player:GetGUIDLow() then return false end
     end
-    Ch.Stop(run)
+    Ch.Stop(run, player)
     return true
 end
 

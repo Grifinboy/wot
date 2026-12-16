@@ -123,7 +123,7 @@ local function Dist2(a, x, y)
     return math.sqrt(dx * dx + dy * dy)
 end
 
-function Run:Map() return self.anchorObj and self.anchorObj:GetMap() end
+function Run:Map() return (self.anchorObj and self.anchorObj:GetMap()) or self.mapObj end
 function Run:Get(guid) local m = self:Map(); return guid and m and m:GetWorldObject(guid) end
 function Run:C(guid) local o = self:Get(guid); return o and o:ToCreature() end
 
@@ -583,7 +583,18 @@ end
 ------------------------------------------------------------------------
 -- Запуск, перерождение, остановка
 ------------------------------------------------------------------------
-function Ch.RunOf(obj) return obj and Ch.runs[obj:GetMapId() .. ":" .. obj:GetInstanceId()] end
+-- Глава в инстансе объекта. Заодно обновляет ссылку на якорь: в ALE объект действителен только внутри
+-- того события, где он получен, а команды и события игрока приходят вне таймера якоря.
+function Ch.RunOf(obj)
+    local run = obj and Ch.runs[obj:GetMapId() .. ":" .. obj:GetInstanceId()]
+    if run then
+        local m = obj:GetMap()
+        run.mapObj = m
+        local a = m and m:GetWorldObject(run.anchorGuid)
+        run.anchorObj = a or nil
+    end
+    return run
+end
 
 function Ch.Start(player, def)
     local key = player:GetMapId() .. ":" .. player:GetInstanceId()
@@ -609,6 +620,7 @@ function Ch.Start(player, def)
         local r = Ch.runs[key]
         if not r or not a then return end
         r.anchorObj = a
+        r.mapObj = a:GetMap()
         local ok, err = pcall(Run.Step, r)
         if not ok then print("[Chronicles] глава " .. r.def.id .. ": " .. tostring(err)) end
     end, C.TICK_MS, 0)
@@ -634,12 +646,14 @@ function Ch.Start(player, def)
     return run
 end
 
-function Ch.Stop(run)
+-- who — любой действительный объект в инстансе (игрок, вызвавший остановку), если якоря уже нет
+function Ch.Stop(run, who)
     run:Despawn(run.spawned)
     local exit = run.exitGuid and run:Get(run.exitGuid)
     if exit then exit:Despawn() end
     local S = Chronicles.Scenes
-    if S and run.anchorObj then S.Despawn(run.anchorObj, run.sceneGuids) end
+    local owner = run.anchorObj or who
+    if S and owner then S.Despawn(owner, run.sceneGuids) end
     local a = run:C(run.anchorGuid)
     if a then a:RemoveEvents(); a:DespawnOrUnsummon(0) end
     Ch.runs[run.key] = nil
@@ -774,6 +788,10 @@ local function OnCommand(_, p, command)
     local low = p:GetGUIDLow()
     local run = Ch.RunOf(p)
     local cur = editing[low] and Ch.defs[editing[low]]
+    -- глава без id: указанная, идущая здесь, выбранная для правки, глава этой карты, глава твоей фракции
+    local function Pick(word)
+        return Ch.defs[word or ""] or (run and run.def) or cur or Ch.DefFor(p, p:GetMapId()) or Ch.DefFor(p)
+    end
 
     if sub == "dump" then
         -- Для билдера: список глав, точки выбранной главы, NPC для сцены, ход главы
@@ -839,7 +857,7 @@ local function OnCommand(_, p, command)
         if run and run.def.id == cur.id then run.points = pts end
     elseif sub == "go" then
         -- к началу главы (где появляется группа), с любой карты
-        local d = Ch.defs[words[3] or ""] or cur
+        local d = Pick(words[3])
         if not d then Msg(p, "Нет главы. .chapter list") return false end
         editing[low] = d.id
         local pos = Ch.StartPos(d)
@@ -848,14 +866,15 @@ local function OnCommand(_, p, command)
         Msg(p, "Начало главы " .. (d.title or d.id))
     elseif sub == "test" then
         -- Быстрый тест с любой карты: перенос к главе, запуск, при желании сразу нужный этап
-        local d = Ch.defs[words[3] or ""] or cur
+        -- .chapter test [глава] [этап]; без главы — текущая (можно сразу .chapter test boss)
+        local d, stage = Ch.defs[words[3] or ""], words[4]
+        if not d then d = Pick(nil); stage = words[3] end
         if not d then Msg(p, "Нет главы. .chapter list") return false end
         editing[low] = d.id
-        local stage = words[4]
         if stage and not d.stages[stage] then Msg(p, "Нет этапа " .. stage) return false end
         local function Go(pl)
             local r = Ch.RunOf(pl)
-            if r then Ch.Stop(r) end
+            if r then Ch.Stop(r, pl) end
             r = Ch.Start(pl, d)
             if not r then return end
             if stage and stage ~= (d.start or "start") then
@@ -875,13 +894,13 @@ local function OnCommand(_, p, command)
             if pl and pl:GetMapId() == d.map and pl:GetInstanceId() ~= 0 then Go(pl) end
         end, 3000, 1)
     elseif sub == "check" then
-        local d = Ch.defs[words[3] or ""] or cur or Ch.DefFor(p)
+        local d = Pick(words[3])
         if d then Check(p, d) else Msg(p, "Нет главы") end
     elseif sub == "start" then
         if p:GetInstanceId() == 0 then Msg(p, "Глава идёт только в инстансе") return false end
-        local d = Ch.defs[words[3] or ""] or Ch.DefFor(p, p:GetMapId())
-        if not d then Msg(p, "Нет главы для этой карты") return false end
-        if run then Ch.Stop(run) end
+        local d = Pick(words[3])
+        if not d or d.map ~= p:GetMapId() then Msg(p, "Нет главы для этой карты") return false end
+        if run then Ch.Stop(run, p) end
         Ch.Start(p, d)
         Msg(p, "Глава " .. d.id .. " запущена")
     elseif sub == "stage" then
@@ -919,7 +938,14 @@ local function OnCommand(_, p, command)
         end
         Msg(p, string.format("Маяк сохранён: модель %d, размер %.1f, аура %d.", cfg.display, cfg.scale, cfg.spell or 0))
     elseif sub == "stop" then
-        if run then Ch.Stop(run); Msg(p, "Глава остановлена") else Msg(p, "Глава не идёт") end
+        if run then Ch.Stop(run, p); Msg(p, "Глава остановлена") else Msg(p, "Глава здесь не идёт (ты в инстансе главы?)") end
+    elseif sub == "restart" then
+        -- заново с начала в этом же инстансе: всё убрать, поставить сцену, первый этап
+        local d = (run and run.def) or Pick(words[3])
+        if not d or d.map ~= p:GetMapId() or p:GetInstanceId() == 0 then Msg(p, "Перезапуск — внутри инстанса главы") return false end
+        if run then Ch.Stop(run, p) end
+        Ch.Start(p, d)
+        Msg(p, "Глава " .. (d.title or d.id) .. " перезапущена с начала")
     elseif sub == "status" then
         if not run then Msg(p, "Глава не идёт") return false end
         local g = 0; for _ in pairs(run.groups) do g = g + 1 end
@@ -929,6 +955,13 @@ local function OnCommand(_, p, command)
     end
     return false
 end
-RegisterPlayerEvent(42, OnCommand)
+-- Ошибка в команде не должна превращаться в «команда не существует» от ядра: показать её GM
+RegisterPlayerEvent(42, function(e, player, command, ...)
+    local ok, res = pcall(OnCommand, e, player, command, ...)
+    if ok then return res end
+    print("[Chronicles] ошибка команды «" .. tostring(command) .. "»: " .. tostring(res))
+    if player then player:SendBroadcastMessage("|cffff4040[Ошибка]|r ." .. tostring(command) .. ": " .. tostring(res)) end
+    return false
+end)
 
 print("[Chronicles] chapters/_engine.lua loaded")

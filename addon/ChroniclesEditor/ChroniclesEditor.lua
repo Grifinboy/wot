@@ -82,7 +82,7 @@ close:SetPoint("TOPRIGHT", f, "TOPRIGHT", -6, -6)
 
 local title = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 title:SetPoint("TOP", f, "TOP", 0, -18)
-title:SetText("Хроники: билдер  |cff999999v0.6|r")
+title:SetText("Хроники: билдер  |cff999999v0.7|r")
 
 local function Page()
     local p = CreateFrame("Frame", nil, f)
@@ -651,10 +651,13 @@ scnHint:SetWidth(336)
 scnHint:SetJustifyH("LEFT")
 
 Label("|cffffd100Запуск и проверка|r (с любой карты; для боя .gm off)", 22, -506, "GameFontNormal")
-Btn("Проверить", 80, 20, -526, function() Chapter("check" .. (chap.id and (" " .. chap.id) or "")) end)
-Btn("Запустить", 80, 104, -526, function() if chap.id then Chapter("test " .. chap.id); Later(4, ChapterDump) end end)
-Btn("Остановить", 85, 188, -526, function() Chapter("stop"); AfterChange() end)
-Btn("Статус", 70, 277, -526, function() Chapter("status"); AfterChange() end)
+-- Без выбранной главы команды работают по главе, где ты стоишь (или главе твоей фракции)
+local function ChapArg() return chap.id and (" " .. chap.id) or "" end
+Btn("Запустить", 76, 20, -526, function() Chapter("test" .. ChapArg()); Later(4, ChapterDump) end)
+Btn("Заново", 66, 98, -526, function() Chapter("restart"); Later(2, ChapterDump) end)
+Btn("Стоп", 56, 166, -526, function() Chapter("stop"); AfterChange() end)
+Btn("Статус", 64, 224, -526, function() Chapter("status"); AfterChange() end)
+Btn("Проверить", 76, 290, -526, function() Chapter("check" .. ChapArg()) end)
 Label("Тест с этапа (перенесёт и запустит):", 22, -556)
 local ddStage = CreateFrame("Frame", "ChroniclesChapStageDD", pChap, "UIDropDownMenuTemplate")
 ddStage:SetPoint("TOPLEFT", pChap, "TOPLEFT", 2, -568)
@@ -668,7 +671,7 @@ UIDropDownMenu_Initialize(ddStage, function()
     end
 end)
 Btn("Тест с этапа", 110, 200, -570, function()
-    if chap.id and chap.stagePick then Chapter("test " .. chap.id .. " " .. chap.stagePick); Later(4, ChapterDump) end
+    if chap.stagePick then Chapter("test" .. ChapArg() .. " " .. chap.stagePick); Later(4, ChapterDump) end
 end)
 local chapHint = Label("Точки и сцены пишутся в файлы на сервере сразу. Глава сама стартует у игроков; у GM — кнопкой «Запустить».", 22, -604)
 chapHint:SetWidth(336)
