@@ -24,6 +24,8 @@ local C = {
     ANCHOR       = 9100239, -- невидимый «якорь» главы (07/10 SQL)
     AGGRO_RANGE  = 30,      -- враги нападают на игроков/союзников в этом радиусе
     ALLY_RANGE   = 40,      -- союзники вступают в бой с врагами в этом радиусе
+    ALLY_ASSIST  = 150,     -- и бегут на помощь игроку, если враг рядом с ним, а сами не дальше этого
+    ALLY_POST    = true,    -- в начале этапа с точкой cp_<этап> бойцы-союзники идут к ней и держатся там
     MARCH_EVERY  = 4,       -- раз в столько секунд волна без цели снова идёт к точке (сек)
     STALL_SEC    = 30,      -- если волна столько секунд ни с кем не дерётся — идёт на ближайшего игрока где угодно
     FULL_GROUP   = 3,       -- при стольких игроках волна в полном составе; меньше — врагов меньше
@@ -382,6 +384,23 @@ function Run:Stage(name)
     self.stageGen = self.stageGen + 1
     self.counters = {}
     self.checkpoint = self.points["cp_" .. name] or self.checkpoint
+    local post = self.points["cp_" .. name]
+    if C.ALLY_POST and post then
+        -- бойцы-союзники встают вокруг контрольной точки этапа; после боя возвращаются туда же
+        local i, n = 0, 0
+        for _ in pairs(self.allies) do n = n + 1 end
+        for _, g in pairs(self.allies) do
+            local a = self:C(g)
+            if a and a:IsAlive() then
+                i = i + 1
+                local ang = (i / math.max(1, n)) * 2 * math.pi
+                local x, y = post.x + math.cos(ang) * 4, post.y + math.sin(ang) * 4
+                local z = Ground(self:Map(), x, y, post.z)
+                a:SetHomePosition(x, y, z, ang + math.pi)
+                if not a:IsInCombat() then a:MoveTo(1, x, y, z, true) end
+            end
+        end
+    end
     print("[Chronicles] глава " .. self.def.id .. " (" .. self.instance .. "): этап " .. name)
     local ok, err = pcall(fn, self)
     if not ok then self:Warn("ошибка этапа " .. name .. ": " .. tostring(err)) end
@@ -517,6 +536,14 @@ function Run:Step()
     for _, a in ipairs(allyUnits) do
         if not a:IsInCombat() then
             local t = Nearest(a, enemyUnits, C.ALLY_RANGE)
+            if not t then
+                -- помощь игрокам: враг рядом с кем-то из игроков, а союзник не дальше ALLY_ASSIST — бежит на помощь
+                for _, e in ipairs(enemyUnits) do
+                    if a:GetDistance(e) <= C.ALLY_ASSIST and Nearest(e, players, C.ALLY_RANGE) then
+                        if not t or a:GetDistance(e) < a:GetDistance(t) then t = e end
+                    end
+                end
+            end
             if t then a:AttackStart(t) end
         end
     end
