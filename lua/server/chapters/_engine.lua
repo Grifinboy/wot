@@ -155,7 +155,17 @@ function Run:Tag(tag, c)
     table.insert(self.tags[tag], c:GetGUID())
 end
 
-local function Who(run, who) if type(who) == "string" then return run:Npc(who) end return who end
+-- who: существо, метка NPC (сцена или Spawn с tag) или имя волны (первый живой из неё)
+local function Who(run, who)
+    if type(who) ~= "string" then return who end
+    local c = run:Npc(who)
+    if c then return c end
+    for _, g in ipairs((run.waveUnits or {})[who] or {}) do
+        local u = run:C(g)
+        if u and u:IsAlive() then return u end
+    end
+end
+Run.Who = Who
 
 -- Реплика облачком. who — метка или существо
 function Run:Say(who, text)
@@ -200,6 +210,11 @@ end
 function Run:OnHealth(c, pct, fn)
     if not c then return end
     table.insert(self.waits, { kind = "hp", guid = c:GetGUID(), pct = pct, fn = fn, stage = self.stageGen })
+end
+
+-- То же по метке NPC или имени волны (story: существо может появиться после регистрации)
+function Run:OnHealthOf(who, pct, fn)
+    table.insert(self.waits, { kind = "hp_who", who = who, pct = pct, fn = fn, stage = self.stageGen })
 end
 
 -- Создать существо у точки (или по координатам {x,y,z,o})
@@ -276,6 +291,8 @@ function Run:Wave(name, spec, where, onClear)
         end
     end
     self.groups[name] = g
+    self.waveUnits = self.waveUnits or {}
+    self.waveUnits[name] = g.guids
     return g
 end
 
@@ -317,6 +334,7 @@ function Run:Stage(name)
     if not fn then return self:Warn("нет этапа " .. name) end
     self.stage = name
     self.stageGen = self.stageGen + 1
+    self.counters = {}
     self.checkpoint = self.points["cp_" .. name] or self.checkpoint
     print("[Chronicles] глава " .. self.def.id .. " (" .. self.instance .. "): этап " .. name)
     local ok, err = pcall(fn, self)
@@ -326,7 +344,7 @@ end
 -- Перезапуск текущего этапа (вся группа погибла)
 function Run:Restart()
     for _, g in pairs(self.groups) do self:Despawn(g.guids) end
-    self.groups, self.enemies = {}, {}
+    self.groups, self.enemies, self.waveUnits, self.counters = {}, {}, {}, {}
     self.waits, self.timers = {}, {}
     if self.def.onRestart then pcall(self.def.onRestart, self, self.stage) end
     self:Stage(self.stage)
@@ -387,6 +405,9 @@ function Run:Step()
             end
         elseif w.kind == "hp" then
             local c = self:C(w.guid)
+            if c and c:IsAlive() and c:GetHealthPct() <= w.pct then fire = c end
+        elseif w.kind == "hp_who" then -- по метке или имени волны: существо может появиться позже
+            local c = Who(self, w.who)
             if c and c:IsAlive() and c:GetHealthPct() <= w.pct then fire = c end
         end
         if fire and self.waits[i] == w then

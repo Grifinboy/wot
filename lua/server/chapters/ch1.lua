@@ -1,7 +1,7 @@
 --[[
   Хроники Азерота — Глава 1 (Чёрные топи, карта 269).
     ch1_alliance — «Тени над топью»: разведка → оборона частокола → Гракк → отступление, Лотар.
-    ch1_horde    — «Сквозь портал»: место для лагеря → волны → Делейн отступает → Оргрим.
+    ch1_horde    — «Сквозь портал»: перенесена в lua/server/stories/ch1_horde.story (без кода).
   Сценарий и реплики: docs/scenario-act1.md. SQL: sql/world/10_chapter1.sql.
 
   Что расставляет GM в игре (подробно — docs/chapters.md):
@@ -179,103 +179,11 @@ Ch.Register{
 }
 
 ------------------------------------------------------------------------
--- Орда: «Сквозь портал»
+-- Орда: «Сквозь портал» — теперь в файле lua/server/stories/ch1_horde.story (chapters/story.lua)
 ------------------------------------------------------------------------
-Ch.Register{
-    id = "ch1_horde", title = "Сквозь портал", team = "horde", map = 269,
-    scene = "ch1_horde", quest = 9100121, start = "camp_site",
-    extraScenes = { "ch1_horde_camp" },
-    allies = {
-        grosh   = { faction = ORGRIMMAR, npcflag = 2, fight = true, protect = true },
-        warrior = { faction = ORGRIMMAR, fight = true },
-    },
-    tags = { "grosh", "warrior" },
-    npcs = {
-        { tag = "grosh",   entry = N.grosh,   desc = "Грош" },
-        { tag = "warrior", entry = N.warrior, desc = "Воин Орды" },
-    },
-    pointDesc = {
-        site_hill = "место: сухой холм", site_water = "место: ручей", site_ruins = "место: руины",
-        swamp = "откуда лезут кроколиски", north = "откуда идут люди, куда уходит Делейн",
-        orgrim = "где появляется Оргрим", cp_camp = "воскрешение: лагерь",
-    },
-    stageOrder = { "camp_site", "camp", "boss", "finale" },
-    stagePoint = { boss = "cp_camp", finale = "orgrim" },
-    points = { "site_hill", "site_water", "site_ruins", "swamp", "north", "orgrim", "cp_camp" },
-    reward = REWARD,
-    stages = {
-        camp_site = function(r)
-            r:Lines({
-                { "grosh", "Посмотрите на это небо. Синее. Живое.", 2 },
-                { "grosh", "Дренор умирал у нас на глазах. Здесь всё растёт само." },
-                { "grosh", "Найдите место для лагеря: высоту, воду и укрытие." },
-            })
-            Finds(r, {
-                { point = "site_hill",  credit = N.cr_hill },
-                { point = "site_water", credit = N.cr_water },
-                { point = "site_ruins", credit = N.cr_ruins },
-            }, function(run)
-                run:Yell("grosh", "Холм у воды, руины за спиной. Здесь и встанем.")
-                run:SpawnScene("ch1_horde_camp")
-                run:After(8, function(r1) r1:Stage("camp") end)
-            end)
-        end,
 
-        camp = function(r)
-            r:Yell("grosh", "Даже здешние звери пробуют нас на зуб. К оружию!")
-            Wave(r, "w1", { { N.croc, 3 }, march = true }, "swamp", function(r1)
-                r1:After(20, function(r2)
-                    Wave(r2, "w2", { { N.croc, 4 }, march = true }, "swamp", function(r3)
-                        r3:Yell("grosh", "Люди. Значит, этот мир уже занят.")
-                        r3:After(8, function(r4)
-                            Wave(r4, "w3", { { N.h_scout, 4 },
-                                { N.h_archer, 2, abilities = { { spell = S.SHOOT, every = 3, first = 1 } } }, march = true }, "north", function(r5)
-                                r5:Say("grosh", "Это были дозорные. За ними придёт их вожак.")
-                                r5:After(8, function(r6) r6:Stage("boss") end)
-                            end)
-                        end)
-                    end)
-                end)
-            end)
-        end,
-
-        boss = function(r)
-            local g = r:Wave("delane", { { N.h_delane, 1, abilities = { { spell = S.SHIELD_BASH, every = 10, first = 4 } } }, march = true }, "north")
-            local d = r:C(g.guids[1])
-            if not d then return end
-            r.floors = r.floors or {}
-            r.floors[d:GetGUIDLow()] = 25 -- не опускается ниже 25%: он не погибает, а уходит
-            r:Yell(d, "Значит, Хэлм не бредил. Вы и правда пришли из тумана.")
-            r:OnHealth(d, 60, function(r1, c)
-                r1:Yell(c, "Лучники, ко мне!")
-                r1:Wave("flare", { { N.h_archer, 2, abilities = { { spell = S.SHOOT, every = 3, first = 1 } } }, march = true }, "north")
-            end)
-            r:OnHealth(d, 30, function(r1, c)
-                r1:Yell(c, "Отходим! Штормград должен узнать о вас!")
-                r1.groups.delane = nil            -- не волна больше: бой с ним окончен
-                c:SetFaction(35); c:ClearInCombat(); c:SetReactState(0)
-                local n = r1.points.north
-                if n then c:MoveTo(1, n.x, n.y, n.z, true) end
-                r1:After(6, function(r2)
-                    local cc = r2:C(c:GetGUID())
-                    if cc then cc:DespawnOrUnsummon(0) end
-                    r2:Stage("finale")
-                end)
-            end)
-        end,
-
-        finale = function(r)
-            r:Spawn(N.orgrim, "orgrim", { tag = "orgrim" })
-            r:Lines({
-                { "orgrim", "Хорошая работа. Первая кровь этого мира пролита.", 2 },
-                { "orgrim", "Чернорук будет доволен. А я пока не знаю, доволен ли я." },
-            }, function(r1) r1:Finish() end)
-        end,
-    },
-}
-
--- Делейн-союзник и Грош не гибнут раньше времени; Делейн-противник держится на 25%
-for _, e in ipairs({ N.delane, N.grosh, N.h_delane }) do Ch.RegisterDamageGuard(e) end
+-- Делейн-союзник не гибнет раньше времени (Грош и Делейн-противник — в ch1_horde.story, поле guard)
+for _, e in ipairs({ N.delane }) do Ch.RegisterDamageGuard(e) end
 
 ------------------------------------------------------------------------
 -- Награда за главу: уровень, Знание истории, портал в Шаттрат
