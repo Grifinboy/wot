@@ -74,7 +74,7 @@ close:SetPoint("TOPRIGHT", f, "TOPRIGHT", -6, -6)
 
 local title = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 title:SetPoint("TOP", f, "TOP", 0, -18)
-title:SetText("Хроники: билдер  |cff999999v0.2|r")
+title:SetText("Хроники: билдер  |cff999999v0.3|r")
 
 local function Page()
     local p = CreateFrame("Frame", nil, f)
@@ -600,6 +600,27 @@ Pool(stageBtns, 6, 56, 20, -572, 57, function(st) if chap.id then Chapter("test 
 local chapHint = Label("Точки и сцены пишутся в файлы на сервере сразу. Глава сама стартует у игроков; у GM — кнопкой «Запустить».", 22, -604)
 chapHint:SetWidth(336)
 chapHint:SetJustifyH("LEFT")
+
+-- Сброс прогресса (выбранный игрок, иначе ты сам); второй клик — подтверждение
+Label("|cffffd100Прогресс персонажа|r (выбранного игрока или твой)", 22, -640, "GameFontNormal")
+local function ConfirmBtn(text, w, x, y, cmd)
+    local b, armed
+    b = Btn(text, w, x, y, function()
+        if not armed then
+            armed = true
+            b:SetText("|cffff4040Точно? Ещё раз|r")
+            Later(4, function() if armed then armed = false; b:SetText(text) end end)
+            return
+        end
+        armed = false
+        b:SetText(text)
+        Send(cmd)
+        Later(3, ChapterDump)
+    end)
+    return b
+end
+ConfirmBtn("Пройти главы заново", 165, 20, -660, ".progress chapters")
+ConfirmBtn("Сбросить всё (с пролога)", 165, 189, -660, ".progress all")
 
 local function Fill(pool, items, text)
     for i, b in ipairs(pool) do

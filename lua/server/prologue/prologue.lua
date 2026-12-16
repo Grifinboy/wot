@@ -412,6 +412,16 @@ local function OnCommand(_, player, command)
     return false
 end
 
+-- Для сброса прогресса (system/progress_reset.lua): пролог заново, сторона — по фракции персонажа
+Chronicles.RestartPrologue = function(player)
+    local guidLow = player:GetGUIDLow()
+    forceFaction[guidLow] = nil
+    DbEnsureRow(guidLow)
+    DbSetPrologueDone(guidLow, false)
+    Cleanup(player)
+    StartPrologue(player)
+end
+
 RegisterPlayerEvent(EV_FIRST_LOGIN, OnFirstLogin)
 RegisterPlayerEvent(EV_LOGIN, OnLogin)
 RegisterPlayerEvent(EV_LOGOUT, OnLogout)
