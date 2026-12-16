@@ -168,7 +168,7 @@ function St.Build(data)
     end
 
     local def = {
-        id = data.id, title = data.title, team = data.team, map = data.map, scene = data.scene,
+        id = data.id, title = data.title, team = data.team, map = data.map, scene = data.scene, level = data.level,
         quest = data.quest, start = data.start or (data.stages and data.stages[1] and data.stages[1].id),
         extraScenes = data.extraScenes, allies = data.allies or {}, reward = data.reward,
         tags = {}, npcs = data.npcs or {}, pointDesc = {}, points = {}, stageOrder = {},

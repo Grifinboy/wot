@@ -2,7 +2,7 @@
 ## Title: Chronicles Editor
 ## Notes: Хроники Азерота: билдер сцен (только для GM). Открыть: /builder
 ## Author: Хроники Азерота
-## Version: 0.5
+## Version: 0.6
 ## SavedVariables: ChroniclesEditorDB
 ChroniclesEditor.lua
 Armory.lua

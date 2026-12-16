@@ -82,7 +82,7 @@ close:SetPoint("TOPRIGHT", f, "TOPRIGHT", -6, -6)
 
 local title = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 title:SetPoint("TOP", f, "TOP", 0, -18)
-title:SetText("Хроники: билдер  |cff999999v0.5|r")
+title:SetText("Хроники: билдер  |cff999999v0.6|r")
 
 local function Page()
     local p = CreateFrame("Frame", nil, f)
@@ -537,7 +537,7 @@ end
 cur = pChap
 local RefreshChap
 local CHAP_ROWS = 12
-local chapBtns, ptRows, npcBtns, scnBtns, stageBtns = {}, {}, {}, {}, {}
+local ptRows, npcBtns, scnBtns = {}, {}, {}
 
 local function Pool(list, n, w, x0, y, step, onClick)
     for i = 1, n do
@@ -545,13 +545,65 @@ local function Pool(list, n, w, x0, y, step, onClick)
         list[i]:Hide()
     end
 end
-Pool(chapBtns, 2, 165, 20, -6, 168, function(id)
-    -- выбрать главу и сразу перенестись к её началу
+-- Выбор главы: фракция → глава (по уровню) → «Загрузить» (перенос к началу + сцена главы в редактор)
+local TEAM_TITLE = { alliance = "Альянс", horde = "Орда" }
+local ddTeam = CreateFrame("Frame", "ChroniclesChapTeamDD", pChap, "UIDropDownMenuTemplate")
+ddTeam:SetPoint("TOPLEFT", pChap, "TOPLEFT", 2, -2)
+UIDropDownMenu_SetWidth(ddTeam, 80)
+local ddChap = CreateFrame("Frame", "ChroniclesChapListDD", pChap, "UIDropDownMenuTemplate")
+ddChap:SetPoint("TOPLEFT", pChap, "TOPLEFT", 108, -2)
+UIDropDownMenu_SetWidth(ddChap, 150)
+
+local function ChapOfTeam(team)
+    local out = {}
+    for _, c in ipairs(chap.list) do if c.team == team then out[#out + 1] = c end end
+    table.sort(out, function(a, b)
+        if (a.level or 0) ~= (b.level or 0) then return (a.level or 0) < (b.level or 0) end
+        return a.title < b.title
+    end)
+    return out
+end
+local function ChapLabel(c) return (c.level and c.level > 0 and ("ур. " .. c.level .. " — ") or "") .. c.title end
+
+UIDropDownMenu_Initialize(ddTeam, function()
+    for _, team in ipairs({ "alliance", "horde" }) do
+        local info = UIDropDownMenu_CreateInfo()
+        info.text, info.value, info.checked = TEAM_TITLE[team], team, chap.team_pick == team
+        info.func = function()
+            chap.team_pick = team
+            if DB then DB.chapTeam = team end
+            chap.pick = nil
+            RefreshChap()
+        end
+        UIDropDownMenu_AddButton(info)
+    end
+end)
+UIDropDownMenu_Initialize(ddChap, function()
+    for _, c in ipairs(ChapOfTeam(chap.team_pick or "horde")) do
+        local info = UIDropDownMenu_CreateInfo()
+        info.text, info.value, info.checked = ChapLabel(c), c.id, chap.pick == c.id
+        info.func = function() chap.pick = c.id; RefreshChap() end
+        UIDropDownMenu_AddButton(info)
+    end
+end)
+Btn("Загрузить", 76, 296, -4, function()
+    local list = ChapOfTeam(chap.team_pick or "horde")
+    local id = chap.pick or (list[1] and list[1].id)
+    if not id then return end
+    -- перенос к началу главы, затем сцена главы открывается в редакторе для правки
     chap.id, chap.sel = id, nil
+    if DB then DB.chapter = id end
     Chapter("go " .. id)
     Later(1.5, ChapterDump)
+    chap.openScene = true
+    Later(3.5, function()
+        if chap.openScene and chap.scene then
+            chap.openScene = false
+            if chap.sceneExists then Do("edit " .. chap.scene) else Do("new " .. chap.scene) end
+        end
+    end)
 end)
-local chapHead = Label("Глава не выбрана", 22, -34, "GameFontHighlight")
+local chapHead = Label("Глава не выбрана", 22, -36, "GameFontHighlight")
 chap.head = chapHead
 chapHead:SetWidth(336)
 chapHead:SetJustifyH("LEFT")
@@ -604,7 +656,20 @@ Btn("Запустить", 80, 104, -526, function() if chap.id then Chapter("tes
 Btn("Остановить", 85, 188, -526, function() Chapter("stop"); AfterChange() end)
 Btn("Статус", 70, 277, -526, function() Chapter("status"); AfterChange() end)
 Label("Тест с этапа (перенесёт и запустит):", 22, -556)
-Pool(stageBtns, 6, 56, 20, -572, 57, function(st) if chap.id then Chapter("test " .. chap.id .. " " .. st); Later(4, ChapterDump) end end)
+local ddStage = CreateFrame("Frame", "ChroniclesChapStageDD", pChap, "UIDropDownMenuTemplate")
+ddStage:SetPoint("TOPLEFT", pChap, "TOPLEFT", 2, -568)
+UIDropDownMenu_SetWidth(ddStage, 150)
+UIDropDownMenu_Initialize(ddStage, function()
+    for _, st in ipairs(chap.stages) do
+        local info = UIDropDownMenu_CreateInfo()
+        info.text, info.value, info.checked = st, st, chap.stagePick == st
+        info.func = function() chap.stagePick = st; UIDropDownMenu_SetText(ddStage, st) end
+        UIDropDownMenu_AddButton(info)
+    end
+end)
+Btn("Тест с этапа", 110, 200, -570, function()
+    if chap.id and chap.stagePick then Chapter("test " .. chap.id .. " " .. chap.stagePick); Later(4, ChapterDump) end
+end)
 local chapHint = Label("Точки и сцены пишутся в файлы на сервере сразу. Глава сама стартует у игроков; у GM — кнопкой «Запустить».", 22, -604)
 chapHint:SetWidth(336)
 chapHint:SetJustifyH("LEFT")
@@ -639,10 +704,21 @@ local function Fill(pool, items, text)
 end
 
 RefreshChap = function()
-    Fill(chapBtns, chap.list, function(c) return (c.id == chap.id and "|cffffffff" or "") .. c.title end)
-    for i, b in ipairs(chapBtns) do if chap.list[i] then b.value = chap.list[i].id end end
+    -- выпадающие списки: фракция по умолчанию — выбранной главы, иначе Орда
+    if not chap.team_pick then
+        for _, c in ipairs(chap.list) do if c.id == chap.id then chap.team_pick = c.team end end
+        chap.team_pick = chap.team_pick or (DB and DB.chapTeam) or "horde"
+    end
+    UIDropDownMenu_SetText(ddTeam, TEAM_TITLE[chap.team_pick] or "Фракция")
+    local pickC
+    for _, c in ipairs(chap.list) do if c.id == (chap.pick or chap.id) and c.team == chap.team_pick then pickC = c end end
+    UIDropDownMenu_SetText(ddChap, pickC and ChapLabel(pickC) or (#ChapOfTeam(chap.team_pick) > 0 and "Выбери главу" or "Нет глав"))
+    local hasStage = false
+    for _, st in ipairs(chap.stages) do if st == chap.stagePick then hasStage = true end end
+    if not hasStage then chap.stagePick = chap.stages[1] end
+    UIDropDownMenu_SetText(ddStage, chap.stagePick or "—")
     if not chap.id then
-        chapHead:SetText("Выбери главу кнопкой выше")
+        chapHead:SetText("Выбери фракцию и главу выше и нажми «Загрузить»")
         chapState:SetText("")
     else
         local set = 0
@@ -672,7 +748,6 @@ RefreshChap = function()
     for id in pairs(chap.scenes) do extra[#extra + 1] = id end
     table.sort(extra)
     Fill(scnBtns, extra, function(id) return (chap.scenes[id] and "Доп. сцена: " or "Создать: ") .. id end)
-    Fill(stageBtns, chap.stages, function(st) return st end)
     if ptDelArmed then ptDelArmed = false; bPtDel:SetText("Удалить") end
 end
 
@@ -796,7 +871,7 @@ local function OnScn(line)
         if DB then DB.routeCur = route.cur end
         RefreshRoute()
     elseif kind == "chl" then
-        table.insert(chap.listPending, { id = p[2], title = p[3], team = p[4] })
+        table.insert(chap.listPending, { id = p[2], title = p[3], team = p[4], level = tonumber(p[5]) })
     elseif kind == "chlend" then
         chap.waiting = false
         chap.list, chap.listPending = chap.listPending, {}

@@ -58,7 +58,7 @@ local function Wave(r, name, spec, where, done) r:Wave(name, spec, where, done) 
 -- Альянс: «Тени над топью»
 ------------------------------------------------------------------------
 Ch.Register{
-    id = "ch1_alliance", title = "Тени над топью", team = "alliance", map = 269,
+    id = "ch1_alliance", title = "Тени над топью", level = 1, team = "alliance", map = 269,
     scene = "ch1_alliance", quest = 9100120, start = "clues",
     allies = {
         delane = { faction = STORMWIND, npcflag = 2, fight = true, protect = true },

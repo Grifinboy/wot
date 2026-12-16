@@ -768,7 +768,7 @@ local function OnCommand(_, p, command)
         local ids = {}
         for id in pairs(Ch.defs) do ids[#ids + 1] = id end
         table.sort(ids)
-        for _, id in ipairs(ids) do out({ "chl", id, Ch.defs[id].title or id, Ch.defs[id].team }) end
+        for _, id in ipairs(ids) do out({ "chl", id, Ch.defs[id].title or id, Ch.defs[id].team, Ch.defs[id].level or 0 }) end
         out({ "chlend", #ids })
         local d = Ch.defs[words[3] or ""] or cur
         if not d then out({ "chnone" }) return false end

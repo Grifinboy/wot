@@ -1,6 +1,7 @@
 {
   "id": "ch1_horde",
   "title": "Сквозь портал",
+  "level": 1,
   "team": "horde",
   "map": 269,
   "scene": "ch1_horde",
