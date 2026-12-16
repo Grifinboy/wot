@@ -76,3 +76,73 @@ class TerminalInputTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StoryEditorTests(unittest.TestCase):
+    """Схемы глав: проверка и запись .story на копии главы 1 за Орду."""
+
+    def setUp(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        self.tmp = tempfile.TemporaryDirectory()
+        self.repo = Path(self.tmp.name)
+        (self.repo / "lua/server/stories").mkdir(parents=True)
+        (self.repo / "lua/server/chapters/points").mkdir(parents=True)
+        (self.repo / "lua/server/scenes").mkdir(parents=True)
+        self.story = {
+            "id": "t1", "title": "Тест", "team": "horde", "map": 269, "scene": "t1",
+            "points": [{"name": "swamp"}], "enemies": {"croc": {"entry": 1}},
+            "stages": [
+                {"id": "a", "rules": [{"when": {"type": "start"}, "do": [
+                    {"type": "wave", "name": "w1", "units": [{"enemy": "croc", "count": 2}], "from": "swamp"}]},
+                    {"when": {"type": "wave_cleared", "wave": "w1"}, "do": [{"type": "stage", "id": "b"}]}]},
+                {"id": "b", "rules": [{"when": {"type": "start"}, "do": [{"type": "finish"}]}]},
+            ]}
+        (self.repo / "lua/server/stories/t1.story").write_text(json.dumps(self.story, ensure_ascii=False), "utf-8")
+        (self.repo / "lua/server/chapters/points/t1.points").write_text('return {\n    ["swamp"] = { x = 1 },\n}\n', "utf-8")
+        (self.repo / "lua/server/scenes/t1.scene").write_text('return { npcs = { { entry = 1, tag = "grosh" } } }', "utf-8")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_list_and_load(self):
+        import story_editor as se
+        self.assertEqual([s["id"] for s in se.list_stories(self.repo)], ["t1"])
+        self.assertEqual(se.load_story(self.repo, "t1")["title"], "Тест")
+        r = se.refs(self.repo, self.story)
+        self.assertEqual(r["placed"], ["swamp"])
+        self.assertEqual(r["sceneTags"], ["grosh"])
+
+    def test_validate_ok(self):
+        import story_editor as se
+        self.assertEqual(se.validate(self.story), ([], []))
+
+    def test_bad_stage_jump_blocks_save(self):
+        import story_editor as se
+        self.story["stages"][1]["rules"][0]["do"] = [{"type": "stage", "id": "nope"}]
+        with self.assertRaises(se.StoryError):
+            se.save_story(self.repo, "t1", self.story)
+
+    def test_warnings_and_save(self):
+        import story_editor as se
+        self.story["stages"][0]["rules"][1]["when"]["wave"] = "w9"
+        warnings = se.save_story(self.repo, "t1", self.story)
+        self.assertTrue(any("w9" in w for w in warnings))
+        self.assertEqual(se.load_story(self.repo, "t1")["stages"][0]["rules"][1]["when"]["wave"], "w9")
+
+    def test_bad_id(self):
+        import story_editor as se
+        with self.assertRaises(se.StoryError):
+            se.load_story(self.repo, "../etc/passwd")
+
+    def test_real_horde_chapter(self):
+        import json
+        import os
+        import story_editor as se
+        path = os.environ.get("WOT_STORY")
+        if not path:
+            self.skipTest("WOT_STORY не задан")
+        errors, warnings = se.validate(json.loads(open(path, encoding="utf-8").read()))
+        self.assertEqual(errors, [])
+        self.assertEqual(warnings, [])

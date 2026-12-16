@@ -16,6 +16,9 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+import story_editor
 
 NAMES = ("authserver", "worldserver")
 SOCKET = "chronicles-game"
@@ -311,6 +314,25 @@ def update_repo():
 
 
 # ---------------------------------------------------------------------------
+# Сюжет: схемы глав (.story) — см. story_editor.py
+# ---------------------------------------------------------------------------
+def story_repo():
+    if REPO is None or not (REPO / ".git").exists():
+        raise PanelError("Репозиторий не найден: " + str(REPO))
+    return REPO
+
+
+def story_reload_note():
+    if state("worldserver") != "running":
+        return "WorldServer не запущен через панель — изменения подхватятся при запуске."
+    try:
+        action("worldserver", "command", "reload ale")
+        return "reload ale отправлен — глава обновлена в игре."
+    except PanelError as exc:
+        return "reload ale не отправлен: " + str(exc)
+
+
+# ---------------------------------------------------------------------------
 # Веб-терминал: оболочка пользователя в отдельной сессии tmux
 # ---------------------------------------------------------------------------
 TERMINAL_KEYS = {"Enter", "BSpace", "Tab", "BTab", "Escape", "Up", "Down", "Left", "Right",
@@ -419,7 +441,7 @@ pre.term{white-space:pre;overflow-wrap:normal;outline:none;cursor:text}pre.term:
 .repo-info{margin-top:10px;font-size:13px;color:#9da7b6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 @media(max-width:600px){main{padding:16px}pre{height:55vh}}
 </style></head><body><main>
-<header><div><h1>Хроники Азерота</h1><small>Управление игровым сервером</small></div><span id="connection" class="pill">Подключение…</span></header>
+<header><div><h1>Хроники Азерота</h1><small>Управление игровым сервером · <a href="/story" style="color:#9bbcff">Сюжет: схемы глав →</a></small></div><span id="connection" class="pill">Подключение…</span></header>
 <div class="cards">
 <section><h2>AuthServer <span class="status" id="authserver-state">—</span></h2><div class="buttons" data-server="authserver">
 <button class="start" data-op="start">▶ Запуск</button><button class="stop" data-op="stop">■ Стоп</button><button data-op="restart">↻ Перезапуск</button></div></section>
@@ -617,6 +639,23 @@ class Handler(BaseHTTPRequestHandler):
             except PanelError as exc:
                 self.response(503, {"error": str(exc)})
             return
+        if self.path == "/story":
+            self.response(200, story_editor.STORY_HTML.encode("utf-8"), "text/html; charset=utf-8")
+            return
+        url = urlsplit(self.path)
+        if url.path in ("/api/stories", "/api/story"):
+            try:
+                repo = story_repo()
+                if url.path == "/api/stories":
+                    self.response(200, {"stories": story_editor.list_stories(repo)})
+                else:
+                    sid = (parse_qs(url.query).get("id") or [""])[0]
+                    data = story_editor.load_story(repo, sid)
+                    _, warnings = story_editor.validate(data)
+                    self.response(200, {"story": data, "refs": story_editor.refs(repo, data), "warnings": warnings})
+            except (PanelError, story_editor.StoryError) as exc:
+                self.response(409, {"error": str(exc)})
+            return
         if self.path == "/api/repo":
             try:
                 self.response(200, repo_info())
@@ -634,7 +673,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.authorized():
             return
-        limits = {"/api/action": 4096, "/api/update": 4096, "/api/terminal": 65536, "/api/terminal/reset": 4096}
+        limits = {"/api/action": 4096, "/api/update": 4096, "/api/terminal": 65536, "/api/terminal/reset": 4096,
+                  "/api/story": story_editor.MAX_STORY_BYTES + 4096, "/api/story/new": 4096}
         if self.path not in limits:
             self.response(404, {"error": "Не найдено"})
             return
@@ -662,6 +702,13 @@ class Handler(BaseHTTPRequestHandler):
                 result = action(body["server"], body["operation"], body.get("command"))
             elif self.path == "/api/update":
                 result = update_repo()
+            elif self.path == "/api/story":
+                warnings = story_editor.save_story(story_repo(), body.get("id"), body.get("story"))
+                self.response(200, {"message": "Сохранено. " + story_reload_note(), "warnings": warnings})
+                return
+            elif self.path == "/api/story/new":
+                story_editor.new_story(story_repo(), body.get("id"), body.get("title"), body.get("team"), body.get("map"))
+                result = "Глава создана."
             elif self.path == "/api/terminal":
                 terminal_send(body.get("keys"))
                 result = "ok"
@@ -669,8 +716,10 @@ class Handler(BaseHTTPRequestHandler):
                 terminal_reset()
                 result = "Терминал перезапущен."
             self.response(200, {"message": result})
-        except PanelError as exc:
+        except (PanelError, story_editor.StoryError) as exc:
             self.response(409, {"error": str(exc)})
+        except (TypeError, AttributeError, ValueError):
+            self.response(400, {"error": "Некорректные данные"})
 
 
 def main():
