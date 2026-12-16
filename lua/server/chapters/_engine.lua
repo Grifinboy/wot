@@ -30,6 +30,14 @@ local C = {
     AREA_RADIUS  = 6,       -- радиус точки по умолчанию
     RESPAWN_SEC  = 6,       -- через сколько погибший игрок встаёт у контрольной точки
     YELL_RANGE   = 400,     -- «крик» — облачко для всех в инстансе
+    -- Маяки на целях «дойти до точки»: светящийся огонёк над точкой, гаснет, когда цель выполнена.
+    -- Вид меняется в игре: .chapter beacon <заклинание> (аура-сияние), .chapter beacon model <модель>
+    -- (сохраняется в chapters/points/_beacon.cfg). Карты Чёрных топей в клиенте 3.3.5a нет — метки на M невозможны.
+    BEACON       = true,
+    BEACON_DISPLAY = 10045, -- огонёк (как душа в прологе)
+    BEACON_SCALE = 1.5,
+    BEACON_SPELL = 0,       -- аура-сияние на маяке (0 — без ауры)
+    BEACON_HEIGHT = 2.5,    -- насколько выше земли висит
 }
 Ch.CFG = C
 
@@ -199,11 +207,49 @@ function Run:After(sec, fn)
     table.insert(self.timers, { at = self.tick + math.max(1, math.floor(sec * TICKS_PER_SEC)), fn = fn, stage = self.stageGen })
 end
 
--- Ждать, пока живой игрок войдёт в точку
-function Run:OnArea(name, fn)
+-- Настройки маяка из файла (меняются командой .chapter beacon)
+local function BeaconCfgPath() return Ch.DIR .. "/_beacon.cfg" end
+local function BeaconCfg()
+    local chunk = loadfile(BeaconCfgPath())
+    local ok, t = chunk and pcall(chunk)
+    t = (ok and type(t) == "table") and t or {}
+    return { spell = t.spell or C.BEACON_SPELL, display = t.display or C.BEACON_DISPLAY, scale = t.scale or C.BEACON_SCALE }
+end
+Ch.BeaconCfg = BeaconCfg
+
+local function DressBeacon(c, cfg)
+    c:SetDisplayId(cfg.display)
+    c:SetScale(cfg.scale)
+    c:SetReactState(REACT_PASSIVE)
+    if cfg.spell and cfg.spell > 0 then c:AddAura(cfg.spell, c) end
+end
+
+function Run:Beacon(p)
+    if not C.BEACON or not self.anchorObj then return nil end
+    local z = Ch.Ground(self:Map(), p.x, p.y, p.z) + C.BEACON_HEIGHT
+    local c = self.anchorObj:SpawnCreature(C.ANCHOR, p.x, p.y, z, 0, SUMMON_MANUAL)
+    if not c then return nil end
+    c:SetDisableGravity(true)
+    DressBeacon(c, BeaconCfg())
+    table.insert(self.spawned, c:GetGUID())
+    self.beacons = self.beacons or {}
+    self.beacons[c:GetGUID()] = true
+    return c:GetGUID()
+end
+
+function Run:Unbeacon(guid)
+    if not guid then return end
+    local c = self:C(guid)
+    if c then c:DespawnOrUnsummon(0) end
+    if self.beacons then self.beacons[guid] = nil end
+end
+
+-- Ждать, пока живой игрок войдёт в точку (над точкой — маяк)
+function Run:OnArea(name, fn, opts)
     local p = self:Point(name)
     if not p then return end
-    table.insert(self.waits, { kind = "area", p = p, fn = fn, stage = self.stageGen })
+    local beacon = not (opts and opts.beacon == false) and self:Beacon(p) or nil
+    table.insert(self.waits, { kind = "area", p = p, fn = fn, stage = self.stageGen, beacon = beacon })
 end
 
 -- Ждать, пока здоровье существа опустится до pct %
@@ -344,6 +390,7 @@ end
 -- Перезапуск текущего этапа (вся группа погибла)
 function Run:Restart()
     for _, g in pairs(self.groups) do self:Despawn(g.guids) end
+    for _, w in ipairs(self.waits) do self:Unbeacon(w.beacon) end
     self.groups, self.enemies, self.waveUnits, self.counters = {}, {}, {}, {}
     self.waits, self.timers = {}, {}
     if self.def.onRestart then pcall(self.def.onRestart, self, self.stage) end
@@ -396,7 +443,7 @@ function Run:Step()
     for i = #self.waits, 1, -1 do
         local w = self.waits[i]
         local fire = false
-        if w.stage ~= self.stageGen then table.remove(self.waits, i)
+        if w.stage ~= self.stageGen then table.remove(self.waits, i); self:Unbeacon(w.beacon)
         elseif w.kind == "area" then
             for _, p in ipairs(players) do
                 if Dist2(p, w.p.x, w.p.y) <= (w.p.r or C.AREA_RADIUS) and math.abs(p:GetZ() - w.p.z) < 12 then
@@ -412,6 +459,7 @@ function Run:Step()
         end
         if fire and self.waits[i] == w then
             table.remove(self.waits, i)
+            self:Unbeacon(w.beacon)
             local ok, err = pcall(w.fn, self, fire)
             if not ok then self:Warn("ошибка события: " .. tostring(err)) end
         end
@@ -792,10 +840,37 @@ local function OnCommand(_, p, command)
     elseif sub == "stage" then
         if not run then Msg(p, "Глава не идёт") return false end
         for _, g in pairs(run.groups) do run:Despawn(g.guids) end
+        for _, w in ipairs(run.waits) do run:Unbeacon(w.beacon) end
         run.groups, run.enemies, run.waits, run.timers = {}, {}, {}, {}
         run:Stage(words[3] or run.stage)
         local pt = Ch.StagePoint(run.def, run.points, run.stage)
         if pt then p:Teleport(run.def.map, pt.x, pt.y, pt.z, pt.o or 0) end
+    elseif sub == "beacon" then
+        -- .chapter beacon <заклинание>|model <модель>|scale <n>|off — вид маяков на целях
+        local cfg = BeaconCfg()
+        local a1, a2 = (words[3] or ""):lower(), tonumber(words[4] or "")
+        if a1 == "model" and a2 then cfg.display = a2
+        elseif a1 == "scale" and a2 then cfg.scale = a2
+        elseif a1 == "off" then cfg.spell = 0
+        elseif tonumber(a1) then cfg.spell = tonumber(a1)
+        else
+            Msg(p, string.format("Маяк: модель %d, размер %.1f, аура %d. Команды: .chapter beacon <заклинание> | model <модель> | scale <n> | off",
+                cfg.display, cfg.scale, cfg.spell or 0))
+            return false
+        end
+        local f = io.open(BeaconCfgPath(), "w")
+        if f then
+            f:write(string.format("return { spell = %d, display = %d, scale = %.2f }\n", cfg.spell or 0, cfg.display, cfg.scale))
+            f:close()
+        end
+        -- обновить маяки в идущих главах
+        for _, run in pairs(Ch.runs) do
+            for guid in pairs(run.beacons or {}) do
+                local c = run:C(guid)
+                if c then c:RemoveAllAuras(); DressBeacon(c, cfg) end
+            end
+        end
+        Msg(p, string.format("Маяк сохранён: модель %d, размер %.1f, аура %d.", cfg.display, cfg.scale, cfg.spell or 0))
     elseif sub == "stop" then
         if run then Ch.Stop(run); Msg(p, "Глава остановлена") else Msg(p, "Глава не идёт") end
     elseif sub == "status" then

@@ -214,6 +214,7 @@ local ACTIONS = {
         { "NPC: показать",   function(id) Send(".scene show " .. id) end },
         { "NPC: аура в сцену", function(id) Send(".scene aura " .. id) end },
         { "NPC: каст в сцену", function(id) Send(".scene cast " .. id .. " self") end },
+        { "Маяк глав: сияние", function(id) Send(".chapter beacon " .. id) end },
         { "id в чат",        function(id) ChatFrame_OpenChat(tostring(id)) end },
     },
     npc = {

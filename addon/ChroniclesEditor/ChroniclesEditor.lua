@@ -82,7 +82,7 @@ close:SetPoint("TOPRIGHT", f, "TOPRIGHT", -6, -6)
 
 local title = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 title:SetPoint("TOP", f, "TOP", 0, -18)
-title:SetText("Хроники: билдер  |cff999999v0.4|r")
+title:SetText("Хроники: билдер  |cff999999v0.5|r")
 
 local function Page()
     local p = CreateFrame("Frame", nil, f)
