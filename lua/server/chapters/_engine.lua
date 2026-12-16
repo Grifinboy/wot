@@ -25,6 +25,7 @@ local C = {
     AGGRO_RANGE  = 30,      -- враги нападают на игроков/союзников в этом радиусе
     ALLY_RANGE   = 40,      -- союзники вступают в бой с врагами в этом радиусе
     ALLY_ASSIST  = 150,     -- и бегут на помощь игроку, если враг рядом с ним, а сами не дальше этого
+    ALLY_LEASH = 80,      -- союзник дальше этого от своего места бросает погоню и возвращается (allyLeash главы)
     ENEMY_FACTION = { horde = 11, alliance = 29 }, -- волны в главе Орды — сторона Штормграда, в главе Альянса — Оргриммара
     ALLY_POST    = true,    -- в начале этапа с точкой cp_<этап> бойцы-союзники идут к ней и держатся там
     MARCH_EVERY  = 4,       -- раз в столько секунд волна без цели снова идёт к точке (сек)
@@ -378,7 +379,11 @@ function Run:SetupNpc(c, e)
     if not role then return end
     if role.faction then c:SetFaction(role.faction) end
     if role.npcflag then c:SetNPCFlags(role.npcflag) end
-    if role.fight then self.allies[c:GetGUIDLow()] = c:GetGUID() end
+    if role.fight then
+        self.allies[c:GetGUIDLow()] = c:GetGUID()
+        self.allyHome = self.allyHome or {}
+        self.allyHome[c:GetGUIDLow()] = { x = c:GetX(), y = c:GetY(), z = c:GetZ(), o = c:GetO() }
+    end
     if role.protect then self.protected[c:GetGUIDLow()] = true end
 end
 
@@ -403,6 +408,8 @@ function Run:Stage(name)
                 local x, y = post.x + math.cos(ang) * 4, post.y + math.sin(ang) * 4
                 local z = Ground(self:Map(), x, y, post.z)
                 a:SetHomePosition(x, y, z, ang + math.pi)
+                self.allyHome = self.allyHome or {}
+                self.allyHome[a:GetGUIDLow()] = { x = x, y = y, z = z, o = ang + math.pi }
                 if not a:IsInCombat() then a:MoveTo(1, x, y, z, true) end
             end
         end
@@ -546,13 +553,31 @@ function Run:Step()
             end
         end
     end
+    local leash = self.def.allyLeash or C.ALLY_LEASH
     for _, a in ipairs(allyUnits) do
+        local home = (self.allyHome or {})[a:GetGUIDLow()]
+        local away = home and Dist2(a, home.x, home.y) or 0
+        if a:IsInCombat() and home and away > leash then
+            -- убежал слишком далеко за врагом: бросает бой и возвращается на место
+            a:ClearInCombat()
+            a:MoveTo(2, home.x, home.y, home.z, true)
+        elseif not a:IsInCombat() and home and away > 3 and not Nearest(a, enemyUnits, C.ALLY_RANGE) then
+            -- после боя — на место (раз в несколько секунд, пока не дойдёт)
+            local low = a:GetGUIDLow()
+            self.allyBack = self.allyBack or {}
+            if (self.allyBack[low] or 0) <= self.tick then
+                self.allyBack[low] = self.tick + 3 * TICKS_PER_SEC
+                a:MoveTo(2, home.x, home.y, home.z, true)
+            end
+        end
         if not a:IsInCombat() then
             local t = Nearest(a, enemyUnits, C.ALLY_RANGE)
+            if t and home and Dist2(t, home.x, home.y) > leash then t = nil end -- за пределами поводка не гонится
             if not t then
                 -- помощь игрокам: враг рядом с кем-то из игроков, а союзник не дальше ALLY_ASSIST — бежит на помощь
                 for _, e in ipairs(enemyUnits) do
-                    if a:GetDistance(e) <= C.ALLY_ASSIST and Nearest(e, players, C.ALLY_RANGE) then
+                    if a:GetDistance(e) <= C.ALLY_ASSIST and Nearest(e, players, C.ALLY_RANGE)
+                        and (not home or Dist2(e, home.x, home.y) <= leash) then
                         if not t or a:GetDistance(e) < a:GetDistance(t) then t = e end
                     end
                 end
