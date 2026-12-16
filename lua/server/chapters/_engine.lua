@@ -22,8 +22,11 @@ Ch.runs = {}
 local C = {
     TICK_MS      = 500,     -- шаг движка
     ANCHOR       = 9100239, -- невидимый «якорь» главы (07/10 SQL)
-    AGGRO_RANGE  = 80,      -- враги идут на игроков/союзников в этом радиусе
-    ALLY_RANGE   = 35,      -- союзники вступают в бой с врагами в этом радиусе
+    AGGRO_RANGE  = 30,      -- враги нападают на игроков/союзников в этом радиусе
+    ALLY_RANGE   = 40,      -- союзники вступают в бой с врагами в этом радиусе
+    MARCH_EVERY  = 4,       -- раз в столько секунд волна без цели снова идёт к точке (сек)
+    STALL_SEC    = 30,      -- если волна столько секунд ни с кем не дерётся — идёт на ближайшего игрока где угодно
+    FULL_GROUP   = 3,       -- при стольких игроках волна в полном составе; меньше — врагов меньше
     AREA_RADIUS  = 6,       -- радиус точки по умолчанию
     RESPAWN_SEC  = 6,       -- через сколько погибший игрок встаёт у контрольной точки
     YELL_RANGE   = 400,     -- «крик» — облачко для всех в инстансе
@@ -254,12 +257,20 @@ function Run:Spawn(entry, where, opts)
     return out
 end
 
--- Волна врагов: spec = { {entry, count, abilities = {...}}, ... }. onClear — когда все погибли.
+-- Волна врагов: spec = { {entry, count, abilities = {...}}, ..., march = "точка" | true }. onClear — когда все погибли.
+-- march: волна сама идёт к этой точке (true — к текущей контрольной точке этапа) и нападает на тех,
+--   кто в радиусе AGGRO_RANGE. Без march враги ждут на месте (засада).
+-- Число врагов уменьшается, если игроков меньше FULL_GROUP.
 -- abilities: { {spell = id, every = сек, target = "victim"|"self"} }
 function Run:Wave(name, spec, where, onClear)
-    local g = { name = name, guids = {}, onClear = onClear, stage = self.stageGen }
+    local g = { name = name, guids = {}, onClear = onClear, stage = self.stageGen,
+                march = spec.march, lastFight = self.tick }
+    local np = math.max(1, #self:Players())
     for _, s in ipairs(spec) do
-        for _, c in ipairs(self:Spawn(s[1], where, { count = s[2], spread = 5 })) do
+        local n = s[2] or 1
+        -- меньше игроков — меньше врагов (одиночные противники, например боссы, не уменьшаются)
+        if n > 1 and np < C.FULL_GROUP then n = math.max(1, math.ceil(n * (np + 1) / (C.FULL_GROUP + 1))) end
+        for _, c in ipairs(self:Spawn(s[1], where, { count = n, spread = 5 })) do
             table.insert(g.guids, c:GetGUID())
             self.enemies[c:GetGUIDLow()] = { guid = c:GetGUID(), abilities = s.abilities, next = {} }
         end
@@ -398,8 +409,21 @@ function Run:Step()
                 enemyUnits[#enemyUnits + 1] = c
                 if not c:IsInCombat() then
                     local target = Nearest(c, players, C.AGGRO_RANGE) or Nearest(c, allyUnits, C.AGGRO_RANGE)
-                    if target then c:AttackStart(target) end
+                    if not target and g.march and self.tick - g.lastFight >= C.STALL_SEC * TICKS_PER_SEC then
+                        target = Nearest(c, players, 100000) -- волна застоялась: идёт на игрока, где бы он ни был
+                    end
+                    if target then
+                        c:AttackStart(target)
+                    elseif g.march then
+                        local e = self.enemies[c:GetGUIDLow()]
+                        local dest = (g.march == true) and self.checkpoint or self.points[g.march]
+                        if e and dest and (not e.marchAt or self.tick >= e.marchAt) then
+                            e.marchAt = self.tick + C.MARCH_EVERY * TICKS_PER_SEC
+                            c:MoveTo(1, dest.x, dest.y, dest.z, true)
+                        end
+                    end
                 else
+                    g.lastFight = self.tick
                     local e = self.enemies[c:GetGUIDLow()]
                     for i, a in ipairs(e and e.abilities or {}) do
                         if not e.next[i] then e.next[i] = self.tick + math.floor((a.first or a.every) * TICKS_PER_SEC) end

@@ -109,12 +109,12 @@ Ch.Register{
 
         palisade = function(r)
             r:Yell("delane", "Держать частокол! Не дайте им зайти за палатки!")
-            Wave(r, "w1", { { N.orc, 4 } }, "south", function(r1)
+            Wave(r, "w1", { { N.orc, 4 }, march = true }, "south", function(r1)
                 r1:After(20, function(r2)
                     r2:Yell("delane", "Тот, в балахоне, — колдун. Бейте его первым!")
-                    Wave(r2, "w2", { { N.orc, 5 }, { N.warlock, 1, abilities = { { spell = S.SHADOW_BOLT, every = 5, first = 2 } } } }, "south", function(r3)
+                    Wave(r2, "w2", { { N.orc, 5 }, { N.warlock, 1, abilities = { { spell = S.SHADOW_BOLT, every = 5, first = 2 } } }, march = true }, "south", function(r3)
                         r3:After(20, function(r4)
-                            Wave(r4, "w3", { { N.orc, 6 }, { N.rider, 1 } }, "south", function(r5)
+                            Wave(r4, "w3", { { N.orc, 6 }, { N.rider, 1 }, march = true }, "south", function(r5)
                                 r5:Say("delane", "Это была только разведка. Кто-то ещё идёт…")
                                 r5:After(8, function(r6) r6:Stage("boss") end)
                             end)
@@ -128,7 +128,7 @@ Ch.Register{
             local g = r:Wave("grakk", { { N.grakk, 1, abilities = {
                 { spell = S.MORTAL_STRIKE, every = 12, first = 5 },
                 { spell = S.BATTLE_SHOUT, every = 30, first = 1, target = "self" },
-            } } }, "south", function(r1)
+            } }, march = true }, "south", function(r1)
                 r1:Yell("delane", "Он был из их вождей… Значит, это не набег. Это вторжение.")
                 r1:After(6, function(r2) r2:Stage("retreat") end)
             end)
@@ -137,7 +137,7 @@ Ch.Register{
                 r:Yell(grakk, "Люди! Мягкие, как глина. Сломать их!")
                 r:OnHealth(grakk, 50, function(r1, c)
                     r1:Yell(c, "Волки! Ко мне!")
-                    r1:Wave("worgs", { { N.worg, 2 } }, { x = c:GetX(), y = c:GetY(), z = c:GetZ(), o = c:GetO() })
+                    r1:Wave("worgs", { { N.worg, 2 }, march = true }, { x = c:GetX(), y = c:GetY(), z = c:GetZ(), o = c:GetO() })
                 end)
             end
         end,
@@ -223,13 +223,13 @@ Ch.Register{
 
         camp = function(r)
             r:Yell("grosh", "Даже здешние звери пробуют нас на зуб. К оружию!")
-            Wave(r, "w1", { { N.croc, 4 } }, "swamp", function(r1)
+            Wave(r, "w1", { { N.croc, 3 }, march = true }, "swamp", function(r1)
                 r1:After(20, function(r2)
-                    Wave(r2, "w2", { { N.croc, 5 } }, "swamp", function(r3)
+                    Wave(r2, "w2", { { N.croc, 4 }, march = true }, "swamp", function(r3)
                         r3:Yell("grosh", "Люди. Значит, этот мир уже занят.")
                         r3:After(8, function(r4)
                             Wave(r4, "w3", { { N.h_scout, 4 },
-                                { N.h_archer, 2, abilities = { { spell = S.SHOOT, every = 3, first = 1 } } } }, "north", function(r5)
+                                { N.h_archer, 2, abilities = { { spell = S.SHOOT, every = 3, first = 1 } } }, march = true }, "north", function(r5)
                                 r5:Say("grosh", "Это были дозорные. За ними придёт их вожак.")
                                 r5:After(8, function(r6) r6:Stage("boss") end)
                             end)
@@ -240,7 +240,7 @@ Ch.Register{
         end,
 
         boss = function(r)
-            local g = r:Wave("delane", { { N.h_delane, 1, abilities = { { spell = S.SHIELD_BASH, every = 10, first = 4 } } } }, "north")
+            local g = r:Wave("delane", { { N.h_delane, 1, abilities = { { spell = S.SHIELD_BASH, every = 10, first = 4 } } }, march = true }, "north")
             local d = r:C(g.guids[1])
             if not d then return end
             r.floors = r.floors or {}
@@ -248,7 +248,7 @@ Ch.Register{
             r:Yell(d, "Значит, Хэлм не бредил. Вы и правда пришли из тумана.")
             r:OnHealth(d, 60, function(r1, c)
                 r1:Yell(c, "Лучники, ко мне!")
-                r1:Wave("flare", { { N.h_archer, 2, abilities = { { spell = S.SHOOT, every = 3, first = 1 } } } }, "north")
+                r1:Wave("flare", { { N.h_archer, 2, abilities = { { spell = S.SHOOT, every = 3, first = 1 } } }, march = true }, "north")
             end)
             r:OnHealth(d, 30, function(r1, c)
                 r1:Yell(c, "Отходим! Штормград должен узнать о вас!")
