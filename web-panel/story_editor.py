@@ -11,7 +11,7 @@ from pathlib import Path
 ID_RE = re.compile(r"^[A-Za-z0-9_\-]{1,64}$")
 MAX_STORY_BYTES = 512 * 1024
 
-WHEN_TYPES = {"start", "area", "wave_cleared", "health", "counter"}
+WHEN_TYPES = {"start", "area", "home", "wave_cleared", "health", "counter"}
 DO_TYPES = {"say", "wave", "spawn", "scene", "credit", "count", "move", "cast", "despawn",
             "kill", "floor", "retreat", "stage", "finish"}
 
@@ -205,8 +205,8 @@ textarea.json{width:100%;min-height:320px;font:12px monospace;background:#101318
 <p class="legend">Стрелки: <span style="color:#ffcf8a">оранжевая</span> — переход в этап, <span style="color:#8fd3ff">голубая</span> — волна → «волна перебита», <span style="color:#c7a6ff">сиреневая</span> — счётчик.</p></aside></div>
 <script>
 const $=id=>document.getElementById(id);
-const WHEN={start:"Этап начался",area:"Игрок вошёл в точку",wave_cleared:"Волна перебита",health:"Здоровье NPC ниже",counter:"Счётчик дошёл до"};
-const WHEN_F={start:[],area:[["point","point","Точка"]],wave_cleared:[["wave","wave","Волна"]],health:[["who","who","Кто"],["pct","num","%"]],counter:[["counter","counter","Счётчик"],["n","num","Сколько"]]};
+const WHEN={start:"Этап начался",area:"Игрок вошёл в точку",home:"Союзник дошёл до места",wave_cleared:"Волна перебита",health:"Здоровье NPC ниже",counter:"Счётчик дошёл до"};
+const WHEN_F={start:[],area:[["point","point","Точка"]],home:[["who","who","Кто"],["timeout","num","Ждать не больше, сек"]],wave_cleared:[["wave","wave","Волна"]],health:[["who","who","Кто"],["pct","num","%"]],counter:[["counter","counter","Счётчик"],["n","num","Сколько"]]};
 const DO={say:"Реплика",wave:"Волна врагов",spawn:"Создать NPC",scene:"Показать сцену",credit:"Засчитать цель",count:"+1 к счётчику",move:"NPC идёт",cast:"NPC кастует",despawn:"Убрать NPC",kill:"Убить NPC",floor:"Не ниже % здоровья",retreat:"Отступает",stage:"Перейти в этап",finish:"Конец главы"};
 const DO_F={say:[["who","who","Кто"],["text","text","Текст"],["yell","bool","Крик (слышат все)"]],
  wave:[["name","text","Имя волны"],["units","units","Состав"],["from","point","Откуда"],["march","bool","Идёт к лагерю"]],
@@ -229,7 +229,7 @@ function whos(){const s=new Set((D.npcs||[]).map(n=>n.tag));(refs.sceneTags||[])
   for(const st of D.stages)for(const r of st.rules||[])for(const a of r.do||[])if(a.type==="spawn"&&a.tag)s.add(a.tag);return [...s].filter(Boolean).sort();}
 function counters(){const s=new Set();for(const st of D.stages)for(const r of st.rules||[]){if(r.when?.type==="counter")s.add(r.when.counter);for(const a of r.do||[])if(a.type==="count")s.add(a.counter);}return [...s].filter(Boolean);}
 // ---- текст карточек
-function whenText(w){w=w||{};const f={area:" «"+(w.point||"?")+"»",wave_cleared:" «"+(w.wave||"?")+"»",health:" "+(w.who||"?")+" ≤ "+(w.pct??"?")+"%",counter:" "+(w.counter||"?")+" = "+(w.n??"?")}[w.type]||"";return (WHEN[w.type]||w.type)+f;}
+function whenText(w){w=w||{};const f={area:" «"+(w.point||"?")+"»",home:" "+(w.who||"?"),wave_cleared:" «"+(w.wave||"?")+"»",health:" "+(w.who||"?")+" ≤ "+(w.pct??"?")+"%",counter:" "+(w.counter||"?")+" = "+(w.n??"?")}[w.type]||"";return (WHEN[w.type]||w.type)+f;}
 function actText(a){const u=(a.units||[]).map(x=>(x.count||1)+"× "+((D.enemies||{})[x.enemy]?.name||x.enemy)).join(", ");
   const t={say:(a.who||"?")+": «"+(a.text||"")+"»",wave:(a.name||"")+": "+u+" ← "+(a.from||"?"),spawn:(a.entry||"?")+" у «"+(a.point||"?")+"»"+(a.tag?" ("+a.tag+")":""),
    scene:a.id,credit:a.entry,count:a.counter,move:(a.who||"?")+" → "+(a.point||"?"),cast:(a.who||"?")+" — "+(a.spell||"?"),despawn:a.who,kill:a.who,
