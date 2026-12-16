@@ -939,11 +939,30 @@ local function OnCommand(_, p, command)
         Msg(p, string.format("Маяк сохранён: модель %d, размер %.1f, аура %d.", cfg.display, cfg.scale, cfg.spell or 0))
     elseif sub == "stop" then
         if run then Ch.Stop(run, p); Msg(p, "Глава остановлена") else Msg(p, "Глава здесь не идёт (ты в инстансе главы?)") end
+    elseif sub == "clear" then
+        -- Аварийная уборка инстанса: всё временное (созданное скриптами) в радиусе, даже если глава
+        -- «потерялась» после reload ale (Lua забыл о ней, а NPC и объекты остались в мире)
+        if p:GetInstanceId() == 0 then Msg(p, "Уборка — только внутри инстанса главы") return false end
+        if run then Ch.Stop(run, p) end
+        local r, n, g = tonumber(words[3]) or 2000, 0, 0
+        for _, c in ipairs(p:GetCreaturesInRange(r) or {}) do
+            if c:GetDBTableGUIDLow() == 0 and not c:IsPlayer() then c:DespawnOrUnsummon(0); n = n + 1 end
+        end
+        for _, o in ipairs(p:GetGameObjectsInRange(r) or {}) do
+            if o:GetSpawnId() == 0 then o:Despawn(); g = g + 1 end
+        end
+        Msg(p, "Убрано: NPC " .. n .. ", объектов " .. g .. ". Запуск заново: .chapter restart")
     elseif sub == "restart" then
         -- заново с начала в этом же инстансе: всё убрать, поставить сцену, первый этап
         local d = (run and run.def) or Pick(words[3])
         if not d or d.map ~= p:GetMapId() or p:GetInstanceId() == 0 then Msg(p, "Перезапуск — внутри инстанса главы") return false end
         if run then Ch.Stop(run, p) end
+        for _, c in ipairs(p:GetCreaturesInRange(2000) or {}) do -- остатки «потерянной» главы (после reload ale)
+            if c:GetDBTableGUIDLow() == 0 and not c:IsPlayer() then c:DespawnOrUnsummon(0) end
+        end
+        for _, o in ipairs(p:GetGameObjectsInRange(2000) or {}) do
+            if o:GetSpawnId() == 0 then o:Despawn() end
+        end
         Ch.Start(p, d)
         Msg(p, "Глава " .. (d.title or d.id) .. " перезапущена с начала")
     elseif sub == "status" then
