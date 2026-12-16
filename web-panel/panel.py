@@ -441,7 +441,7 @@ pre.term{white-space:pre;overflow-wrap:normal;outline:none;cursor:text}pre.term:
 .repo-info{margin-top:10px;font-size:13px;color:#9da7b6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 @media(max-width:600px){main{padding:16px}pre{height:55vh}}
 </style></head><body><main>
-<header><div><h1>Хроники Азерота</h1><small>Управление игровым сервером · <a href="/story" style="color:#9bbcff">Сюжет: схемы глав →</a></small></div><span id="connection" class="pill">Подключение…</span></header>
+<header><div><h1>Хроники Азерота</h1><small>Управление игровым сервером · <a href="/story" style="color:#9bbcff">Сюжет: схемы глав →</a> · <a href="/addon.zip" style="color:#9bbcff">Скачать аддон-билдер (zip)</a></small></div><span id="connection" class="pill">Подключение…</span></header>
 <div class="cards">
 <section><h2>AuthServer <span class="status" id="authserver-state">—</span></h2><div class="buttons" data-server="authserver">
 <button class="start" data-op="start">▶ Запуск</button><button class="stop" data-op="stop">■ Стоп</button><button data-op="restart">↻ Перезапуск</button></div></section>
@@ -638,6 +638,30 @@ class Handler(BaseHTTPRequestHandler):
                                     "console": console(self.path[len(prefix):])})
             except PanelError as exc:
                 self.response(503, {"error": str(exc)})
+            return
+        if self.path == "/addon.zip":
+            # Аддон-билдер для клиента: папка addon/ChroniclesEditor из ~/wot одним архивом
+            try:
+                import io
+                import zipfile
+                src = story_repo() / "addon" / "ChroniclesEditor"
+                if not src.is_dir():
+                    raise PanelError("Нет папки " + str(src))
+                buf = io.BytesIO()
+                with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+                    for f in sorted(src.rglob("*")):
+                        if f.is_file():
+                            z.write(f, "ChroniclesEditor/" + str(f.relative_to(src)))
+                data = buf.getvalue()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/zip")
+                self.send_header("Content-Disposition", 'attachment; filename="ChroniclesEditor.zip"')
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(data)
+            except PanelError as exc:
+                self.response(409, {"error": str(exc)})
             return
         if self.path == "/story":
             self.response(200, story_editor.STORY_HTML.encode("utf-8"), "text/html; charset=utf-8")
