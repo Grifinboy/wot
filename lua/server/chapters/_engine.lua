@@ -399,8 +399,14 @@ function Run:SetupNpc(c, e)
     if role.npcflag then c:SetNPCFlags(role.npcflag) end
     if role.fight then
         self.allies[c:GetGUIDLow()] = c:GetGUID()
-        self.allyHome = self.allyHome or {}
-        self.allyHome[c:GetGUIDLow()] = { x = c:GetX(), y = c:GetY(), z = c:GetZ(), o = c:GetO() }
+        if e.act and e.act ~= "stand" then
+            -- у NPC своё поведение из сцены (патруль, блуждание…): глава не держит его на месте
+            self.roamers = self.roamers or {}
+            self.roamers[c:GetGUIDLow()] = true
+        else
+            self.allyHome = self.allyHome or {}
+            self.allyHome[c:GetGUIDLow()] = { x = c:GetX(), y = c:GetY(), z = c:GetZ(), o = c:GetO() }
+        end
     end
     if role.protect then self.protected[c:GetGUIDLow()] = true end
 end
@@ -420,7 +426,7 @@ function Run:Stage(name)
         for _ in pairs(self.allies) do n = n + 1 end
         for _, g in pairs(self.allies) do
             local a = self:C(g)
-            if a and a:IsAlive() then
+            if a and a:IsAlive() and not (self.roamers or {})[a:GetGUIDLow()] then
                 i = i + 1
                 local ang = (i / math.max(1, n)) * 2 * math.pi
                 local x, y = post.x + math.cos(ang) * 4, post.y + math.sin(ang) * 4

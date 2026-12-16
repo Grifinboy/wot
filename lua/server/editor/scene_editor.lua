@@ -43,6 +43,16 @@
   .scene say <текст>              выделенный NPC говорит с облачком (как в прологе и у ИИ-NPC)
   .scene bubble                   диагностика облачков: 9 вариантов речи по очереди (каждые 4 с)
 
+  Поведение выбранного NPC:
+  .scene act stand|wander [радиус]|patrol|walk|follow|attack <метка>
+                                  стоит / бродит / патруль по точкам по кругу / идёт по точкам один раз /
+                                  идёт за тобой / нападает на NPC сцены с меткой
+  .scene wp add|undo|clear|list   точки пути: add — точка на твоём месте (первая включает патруль)
+  .scene run on|off               бегом или шагом
+  .scene faction <n>              сторона: 35 дружелюбный, 14 враждебный, 11 Штормград, 29 Оргриммар
+  .scene react passive|defensive|aggressive  не отвечает / отвечает на удар / нападает сам
+  .scene hostile | friendly       быстро: враг игроков (14 + aggressive) / мирный (35 + passive)
+
   Для аддона-билдера (ChroniclesEditor):
   .scene dump                     состояние сцены служебными строками [SCN]...
   .scene pick <npc|obj> <номер>   выбрать элемент по номеру
@@ -87,6 +97,13 @@ local function Describe(e, kind, i)
         if e.display then s = s .. " модель " .. e.display end
         if e.scale and e.scale ~= 1 then s = s .. " размер " .. e.scale end
         if e.emote and e.emote ~= 0 then s = s .. " анимация " .. e.emote end
+        if e.act and e.act ~= "stand" then
+            s = s .. " поведение " .. e.act .. (e.act == "attack" and (" " .. tostring(e.target)) or "") ..
+                ((e.act == "wander" and e.radius) and (" r" .. e.radius) or "") ..
+                ((e.path and #e.path > 0) and (", точек пути " .. #e.path) or "") .. (e.run and ", бегом" or "")
+        end
+        if e.faction then s = s .. " сторона " .. e.faction end
+        if e.react then s = s .. " " .. e.react end
     end
     return s
 end
@@ -122,6 +139,8 @@ function Cmd.help(p)
 .scene sel | tag <имя> | emote <n> | emoteall <n> | model <id> | scale <n> | move | face | del
 .scene name <Имя> [; подпись] | cast <spell> [soul|self] [каждые N с]
 .scene equip main|off|ranged <предмет> | aura <spell> | show <spell>
+.scene act stand|wander|patrol|walk|follow|attack <метка> | wp add|undo|clear|list | run on|off
+.scene faction <n> | react passive|defensive|aggressive | hostile | friendly
 .scene ls | goto <id> | moveto [id] | saveas <id> | copy <id> <новый> | remove <id> | play <id>]==]):gmatch("[^\n]+") do
         Msg(p, line)
     end
@@ -227,6 +246,105 @@ function Cmd.emoteall(p, st, args)
     if not v then Msg(p, "Пример: .scene emoteall 468") return end
     for i, e in ipairs(st.data.npcs) do e.emote = v; Respawn(p, st, i) end
     Msg(p, "Анимация " .. v .. " у всех NPC сцены (" .. #st.data.npcs .. ").")
+end
+
+-- Поведение
+local ACTS = { stand = "стоит", wander = "бродит", patrol = "патрулирует", walk = "идёт по пути", follow = "идёт за игроком", attack = "нападает" }
+
+local function SelNpc(p, st)
+    local e, kind, i = Selected(p, st); if not e then return end
+    if kind ~= "npc" then Msg(p, "Это работает только для NPC.") return end
+    return e, i
+end
+
+function Cmd.act(p, st, args)
+    local e, i = SelNpc(p, st); if not e then return end
+    local a = (args[1] or ""):lower()
+    if not ACTS[a] then Msg(p, "Пример: .scene act patrol (stand, wander [r], patrol, walk, follow, attack <метка>)") return end
+    if a == "attack" then
+        if not args[2] then Msg(p, "Кого атаковать? .scene act attack <метка NPC сцены>") return end
+        e.target = args[2]
+        e.react = e.react or "aggressive"
+    else
+        e.target = nil
+    end
+    e.radius = (a == "wander") and (tonumber(args[2]) or e.radius or 8) or nil
+    e.act = (a ~= "stand") and a or nil
+    if (a == "patrol" or a == "walk") and not (e.path and #e.path > 0) then
+        Msg(p, "Нет точек пути: встань туда, куда идти, и .scene wp add (несколько раз).")
+    end
+    Respawn(p, st, i)
+    Msg(p, "Поведение: " .. ACTS[a] .. ". " .. Describe(e, "npc", i))
+end
+
+function Cmd.wp(p, st, args)
+    local e, i = SelNpc(p, st); if not e then return end
+    local sub = (args[1] or "add"):lower()
+    e.path = e.path or {}
+    if sub == "add" then
+        table.insert(e.path, { x = p:GetX(), y = p:GetY(), z = p:GetZ() })
+        if not e.act or e.act == "stand" then e.act = "patrol" end
+        Msg(p, "Точка пути " .. #e.path .. " поставлена. Добавь ещё (.scene wp add) — NPC ходит между ними.")
+    elseif sub == "undo" then
+        table.remove(e.path)
+        Msg(p, "Последняя точка убрана, осталось " .. #e.path .. ".")
+    elseif sub == "clear" then
+        e.path = nil
+        if e.act == "patrol" or e.act == "walk" then e.act = nil end
+        Msg(p, "Путь очищен, NPC стоит.")
+    elseif sub == "list" then
+        for n, w in ipairs(e.path) do
+            Msg(p, string.format("  %d: %.1f %.1f %.1f  (%.1f м от тебя)", n, w.x, w.y, w.z,
+                math.sqrt((w.x - p:GetX()) ^ 2 + (w.y - p:GetY()) ^ 2)))
+        end
+        if #e.path == 0 then Msg(p, "Точек пути нет.") end
+        return
+    else
+        Msg(p, "Пример: .scene wp add | undo | clear | list") return
+    end
+    if #e.path == 0 then e.path = nil end
+    Respawn(p, st, i)
+end
+
+function Cmd.run(p, st, args)
+    local e, i = SelNpc(p, st); if not e then return end
+    local v = (args[1] or "on"):lower()
+    e.run = (v == "on" or v == "1" or v == "да") or nil
+    Respawn(p, st, i)
+    Msg(p, e.run and "Бегает." or "Ходит шагом.")
+end
+
+function Cmd.faction(p, st, args)
+    local e, i = SelNpc(p, st); if not e then return end
+    local v = tonumber(args[1])
+    if not v then Msg(p, "Пример: .scene faction 14 (35 дружелюбный, 14 враждебный, 11 Штормград, 29 Оргриммар)") return end
+    e.faction = (v ~= 35) and v or nil
+    Respawn(p, st, i)
+    Msg(p, "Сторона " .. v .. ".")
+end
+
+function Cmd.react(p, st, args)
+    local e, i = SelNpc(p, st); if not e then return end
+    local v = (args[1] or ""):lower()
+    if not Scenes.REACT[v] then Msg(p, "Пример: .scene react aggressive (passive, defensive, aggressive)") return end
+    e.react = (v ~= "passive") and v or nil
+    Respawn(p, st, i)
+    Msg(p, "Реакция: " .. v .. ".")
+end
+
+function Cmd.hostile(p, st)
+    local e, i = SelNpc(p, st); if not e then return end
+    e.faction, e.react = 14, "aggressive"
+    Respawn(p, st, i)
+    Msg(p, "Враждебный: нападает на игроков рядом (проверяй с .gm off).")
+end
+
+function Cmd.friendly(p, st)
+    local e, i = SelNpc(p, st); if not e then return end
+    e.faction, e.react = nil, nil
+    if e.act == "attack" then e.act, e.target = nil, nil end
+    Respawn(p, st, i)
+    Msg(p, "Мирный.")
 end
 
 local SLOT_FIRST, SLOT_LAST = 9101001, 9101999
@@ -575,7 +693,9 @@ function Cmd.dump(p, st)
         st.sel and st.sel.kind or "", st.sel and st.sel.i or 0 }, "~"))
     for i, e in ipairs(d.npcs) do
         out(table.concat({ "npc", i, e.entry, e.tag or "", e.display or "", e.scale or 1, e.emote or 0, dist(e),
-            ((e.name or ""):gsub("[~|]", "/")), e.cast or 0, e.castTarget or "soul", e.castEvery or 0 }, "~"))
+            ((e.name or ""):gsub("[~|]", "/")), e.cast or 0, e.castTarget or "soul", e.castEvery or 0,
+            e.act or "stand", e.path and #e.path or 0, e.run and 1 or 0, e.faction or 35, e.react or "passive",
+            e.target or "", e.radius or 8 }, "~"))
     end
     for i, e in ipairs(d.objects) do
         out(table.concat({ "obj", i, e.entry, dist(e) }, "~"))
@@ -626,7 +746,8 @@ function Cmd.stop(p, st, _, guidLow)
 end
 
 local NEEDS_SCENE = { equip = 1, aura = 1, show = 1, anchor = 1, npc = 1, ring = 1, emoteall = 1, pick = 1, nudge = 1, name = 1, cast = 1, ai = 1, saveas = 1, obj = 1, sel = 1, tag = 1, emote = 1, model = 1,
-                      scale = 1, move = 1, face = 1, del = 1, list = 1, save = 1, stop = 1 }
+                      scale = 1, move = 1, face = 1, del = 1, list = 1, save = 1, stop = 1,
+                      act = 1, wp = 1, run = 1, faction = 1, react = 1, hostile = 1, friendly = 1 }
 
 local function OnCommand(_, player, command)
     if not player or not command then return end

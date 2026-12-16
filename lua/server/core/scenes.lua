@@ -9,12 +9,22 @@
         { entry = 3030, x = .., y = .., z = .., o = .., tag = "elder", name = "Старейшина",
           display = 3816, scale = 1.1, emote = 468,
           cast = 24173, castTarget = "soul", castEvery = 0,     -- каст: на душу/на себя, повтор (сек)
-          equip = { 1234, 0, 0 }, auras = { 12345 } },          -- оружие (правая, левая, дальний бой), ауры
+          equip = { 1234, 0, 0 }, auras = { 12345 },            -- оружие (правая, левая, дальний бой), ауры
+          act = "patrol", path = { {x=..,y=..,z=..}, ... },     -- поведение (ниже), путь патруля/ходьбы
+          run = true, radius = 8, target = "grosh",             -- бегом; радиус блуждания; кого атаковать (метка)
+          faction = 14, react = "aggressive" },                 -- сторона и реакция (по умолчанию 35 и пассивный)
       },
       objects = {
         { entry = 180000, x = .., y = .., z = .., o = .. },
       },
     }
+  Поведение (act):
+    stand  — стоит (по умолчанию)          wander — бродит в радиусе radius
+    patrol — ходит по path по кругу         walk   — идёт по path один раз и встаёт в конце
+    follow — идёт за игроком сцены          attack — нападает на NPC сцены с меткой target
+  faction: 35 — дружелюбный, 14 — враждебный всем, 11 — Штормград, 29 — Оргриммар.
+  react: passive (не отвечает), defensive (отвечает на удар), aggressive (нападает сам).
+
   Расширение .scene выбрано специально: ALE загружает только .lua/.ext, поэтому
   файлы сцен не выполняются как скрипты, их читает только этот модуль.
 ]]
@@ -93,6 +103,17 @@ local function writeEntity(lines, e, isNpc)
         if e.auras and #e.auras > 0 then
             table.insert(parts, "auras = { " .. table.concat(e.auras, ", ") .. " }")
         end
+        if e.act and e.act ~= "stand" then table.insert(parts, "act = " .. string.format("%q", e.act)) end
+        if e.path and #e.path > 0 then
+            local pts = {}
+            for _, w in ipairs(e.path) do pts[#pts + 1] = string.format("{ x = %s, y = %s, z = %s }", num(w.x), num(w.y), num(w.z)) end
+            table.insert(parts, "path = { " .. table.concat(pts, ", ") .. " }")
+        end
+        if e.run then table.insert(parts, "run = true") end
+        if e.radius then table.insert(parts, "radius = " .. num(e.radius)) end
+        if e.target then table.insert(parts, "target = " .. string.format("%q", e.target)) end
+        if e.faction then table.insert(parts, "faction = " .. e.faction) end
+        if e.react then table.insert(parts, "react = " .. string.format("%q", e.react)) end
     end
     table.insert(lines, "    { " .. table.concat(parts, ", ") .. " },")
 end
@@ -238,6 +259,80 @@ function Scenes.StartCast(c, e, soul)
     end
 end
 
+------------------------------------------------------------------------
+-- Поведение NPC сцены: ходьба, патруль, блуждание, следование, атака
+------------------------------------------------------------------------
+local REACT = { passive = 0, defensive = 1, aggressive = 2 }
+Scenes.REACT = REACT
+Scenes.tagGuids = Scenes.tagGuids or {} -- [карта:инстанс:метка] = guid последнего NPC сцены с этой меткой
+local ACT_TICK = 1000                   -- как часто NPC проверяет, куда идти (мс)
+local act = {}                          -- [guidLow] = { i = точка пути, last = {x,y}, stuck = сек }
+
+local function TagKey(c, tag) return c:GetMapId() .. ":" .. c:GetInstanceId() .. ":" .. tag end
+function Scenes.FindTag(c, tag)
+    local g = tag and Scenes.tagGuids[TagKey(c, tag)]
+    local u = g and c:GetMap():GetWorldObject(g)
+    return u and u:ToCreature()
+end
+
+local function D2(c, x, y) local dx, dy = c:GetX() - x, c:GetY() - y; return math.sqrt(dx * dx + dy * dy) end
+
+-- Один шаг поведения (каждую секунду). c — действительный объект из колбэка таймера
+function Scenes.ActStep(c, e, soulGuid)
+    if not c:IsAlive() or c:IsInCombat() then return end
+    local low = c:GetGUIDLow()
+    local s = act[low]
+    if not s then s = { i = 1, stuck = 0 }; act[low] = s end
+    local moved = not s.last or D2(c, s.last.x, s.last.y) > 0.3
+    s.last = { x = c:GetX(), y = c:GetY() }
+    s.stuck = moved and 0 or (s.stuck + 1)
+    local path = e.path or {}
+    if (e.act == "patrol" or e.act == "walk") and #path > 0 then
+        if s.i > #path then
+            if e.act == "walk" then return end -- дошёл до конца
+            s.i = 1
+        end
+        local w = path[s.i]
+        if D2(c, w.x, w.y) < 1.5 then
+            s.i = s.i + 1
+            if s.i > #path and e.act == "walk" then return end
+            if s.i > #path then s.i = 1 end
+            w = path[s.i]
+            c:MoveTo(s.i, w.x, w.y, w.z, true)
+        elseif s.stuck >= 3 or not s.started then -- после боя или застрял — идти снова
+            s.started = true
+            c:MoveTo(s.i, w.x, w.y, w.z, true)
+        end
+    elseif e.act == "wander" then
+        if not s.started or s.stuck >= 12 then s.started = true; c:MoveRandom(e.radius or 8) end
+    elseif e.act == "follow" then
+        local soul = soulGuid and c:GetMap():GetWorldObject(soulGuid)
+        if soul and (not s.started or s.stuck >= 5) and D2(c, soul:GetX(), soul:GetY()) > 4 then
+            s.started = true
+            c:MoveFollow(soul, 2.5, math.pi * (0.5 + (low % 3) * 0.5))
+        end
+    elseif e.act == "attack" then
+        local t = Scenes.FindTag(c, e.target)
+        if t and t:IsAlive() and c:GetDistance(t) < 60 then c:AttackStart(t) end
+    end
+end
+
+function Scenes.StartAct(c, e, soul)
+    if e.tag then Scenes.tagGuids[TagKey(c, e.tag)] = c:GetGUID() end
+    if e.faction then c:SetFaction(e.faction) end
+    if e.react and REACT[e.react] then c:SetReactState(REACT[e.react]) end
+    c:SetWalk(not e.run)
+    if not e.act or e.act == "stand" then return end
+    act[c:GetGUIDLow()] = nil
+    local soulGuid = soul and soul:GetGUID()
+    c:RegisterEvent(function(_, _, _, cr)
+        if cr then
+            local ok, err = pcall(Scenes.ActStep, cr, e, soulGuid)
+            if not ok then print("[Chronicles] scenes: поведение " .. tostring(e.act) .. ": " .. tostring(err)) end
+        end
+    end, ACT_TICK, 0)
+end
+
 -- Применить внешний вид и поведение NPC сцены (без SQL: всё на лету)
 function Scenes.ApplyNpc(c, e, phase, soul)
     c:SetFaction(FACTION_FRIENDLY)
@@ -249,6 +344,7 @@ function Scenes.ApplyNpc(c, e, phase, soul)
     if e.equip then c:SetEquipmentSlots(e.equip[1] or 0, e.equip[2] or 0, e.equip[3] or 0) end -- оружие в руках
     for _, a in ipairs(e.auras or {}) do c:AddAura(a, c) end                                    -- постоянные ауры
     Scenes.StartCast(c, e, soul)
+    Scenes.StartAct(c, e, soul)
     if e.ai and Chronicles.Ai then Chronicles.Ai.Enable(c, e.ai) end -- «живой» NPC (роль из ai/personas.lua)
 end
 
