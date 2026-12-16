@@ -153,7 +153,7 @@ def new_story(repo, story_id, title, team, map_id):
     if p.exists():
         raise StoryError("Глава %s уже есть" % story_id)
     data = {
-        "id": story_id, "title": title or story_id, "team": team if team in ("horde", "alliance") else "horde",
+        "id": story_id, "title": title or story_id, "level": 1, "team": team if team in ("horde", "alliance") else "horde",
         "map": int(map_id or 269), "scene": story_id, "extraScenes": [], "quest": 0,
         "reward": {"level": 0, "knowledge": 0}, "allies": {}, "npcs": [], "guard": [],
         "points": [], "stagePoint": {}, "enemies": {},
