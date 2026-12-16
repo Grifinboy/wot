@@ -19,14 +19,14 @@
 ]]
 
 local ADDON = "ChroniclesEditor"
-local VERSION = "0.8"
+local VERSION = "0.9"
 local DB -- ChroniclesEditorDB (сохраняется между сессиями)
 
 -- Размеры окна
-local W, H = 640, 580
-local SIDE_W = 112          -- ширина меню слева
-local CX = SIDE_W + 18      -- где начинается содержимое
-local CW = W - CX - 16      -- ширина содержимого
+local W, H = 860, 580
+local SIDE_W = 150          -- ширина меню слева
+local CX = SIDE_W + 36      -- где начинается содержимое
+local CW = W - CX - 28      -- ширина содержимого
 local COL = math.floor((CW - 12) / 2) -- ширина колонки в двухколоночных разделах
 
 local state = { id = nil, map = nil, npcs = 0, objs = 0, selKind = "", selI = 0, rows = {}, pending = {} }
@@ -76,7 +76,41 @@ f:SetWidth(W)
 f:SetHeight(H)
 f:SetPoint("CENTER", UIParent, "CENTER", 200, 0)
 f:SetFrameStrata("DIALOG")
-f:SetBackdrop(BACKDROP)
+
+-- Оформление как у окна достижений WoW: деревянная рамка, металлические планки, тёмный фон
+local AF = "Interface\\AchievementFrame\\"
+local function Tex(parent, layer, file, w, h, point, x, y, l, r, t, b)
+    local tx = parent:CreateTexture(nil, layer)
+    tx:SetTexture(file)
+    if w then tx:SetWidth(w) end
+    if h then tx:SetHeight(h) end
+    if point then tx:SetPoint(point, parent, point, x or 0, y or 0) end
+    if l then tx:SetTexCoord(l, r, t, b) end
+    return tx
+end
+local function Skin(fr, w, h)
+    fr:SetBackdrop({ edgeFile = AF .. "UI-Achievement-WoodBorder", tile = true, tileSize = 32, edgeSize = 64,
+        insets = { left = 5, right = 5, top = 5, bottom = 5 } })
+    local bg = fr:CreateTexture(nil, "BACKGROUND")
+    bg:SetTexture("Interface\\TutorialFrame\\TutorialFrameBackground")
+    bg:SetPoint("TOPLEFT", fr, "TOPLEFT", 16, -16)
+    bg:SetPoint("BOTTOMRIGHT", fr, "BOTTOMRIGHT", -16, 16)
+    Tex(fr, "ARTWORK", AF .. "UI-Achievement-MetalBorder-Left", 16, h - 64, "LEFT", 14, 0, 0, 1, 0, .87)
+    Tex(fr, "ARTWORK", AF .. "UI-Achievement-MetalBorder-Left", 16, h - 64, "RIGHT", -13, 0, 1, 0, .87, 0)
+    local top = Tex(fr, "ARTWORK", AF .. "UI-Achievement-MetalBorder-Top", nil, 16, nil, nil, nil, .87, 0, 0, 1)
+    top:SetPoint("TOPLEFT", fr, "TOPLEFT", 28, -12); top:SetPoint("TOPRIGHT", fr, "TOPRIGHT", -28, -12)
+    local bot = Tex(fr, "ARTWORK", AF .. "UI-Achievement-MetalBorder-Top", nil, 16, nil, nil, nil, 0, .87, 1, 0)
+    bot:SetPoint("BOTTOMLEFT", fr, "BOTTOMLEFT", 28, 13); bot:SetPoint("BOTTOMRIGHT", fr, "BOTTOMRIGHT", -28, 13)
+    Tex(fr, "OVERLAY", AF .. "UI-Achievement-MetalBorder-Joint", 32, 32, "TOPLEFT", 9, -7, 1, 0, 1, 0)
+    Tex(fr, "OVERLAY", AF .. "UI-Achievement-MetalBorder-Joint", 32, 32, "TOPRIGHT", -8, -7, 0, 1, 1, 0)
+    Tex(fr, "OVERLAY", AF .. "UI-Achievement-MetalBorder-Joint", 32, 32, "BOTTOMLEFT", 9, 8, 1, 0, 0, 1)
+    Tex(fr, "OVERLAY", AF .. "UI-Achievement-MetalBorder-Joint", 32, 32, "BOTTOMRIGHT", -8, 8, 0, 1, 0, 1)
+    Tex(fr, "OVERLAY", AF .. "UI-Achievement-WoodBorder-Corner", 64, 64, "TOPLEFT", 4, -2, 0, 1, 0, 1)
+    Tex(fr, "OVERLAY", AF .. "UI-Achievement-WoodBorder-Corner", 64, 64, "TOPRIGHT", -4, -2, 1, 0, 0, 1)
+    Tex(fr, "OVERLAY", AF .. "UI-Achievement-WoodBorder-Corner", 64, 64, "BOTTOMLEFT", 4, 3, 0, 1, 1, 0)
+    Tex(fr, "OVERLAY", AF .. "UI-Achievement-WoodBorder-Corner", 64, 64, "BOTTOMRIGHT", -4, 3, 1, 0, 1, 0)
+end
+Skin(f, W, H)
 f:EnableMouse(true)
 f:SetMovable(true)
 f:SetClampedToScreen(true)
@@ -200,6 +234,11 @@ local function List(x, y, w, rows, onClick, render)
         bg:SetTexture(1, 0.82, 0, 0.25)
         bg:Hide()
         b.bg = bg
+        local ic = b:CreateTexture(nil, "ARTWORK")
+        ic:SetWidth(16); ic:SetHeight(16)
+        ic:SetPoint("LEFT", b, "LEFT", 2, 0)
+        ic:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+        b.icon = ic
         local t = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         t:SetPoint("LEFT", b, "LEFT", 4, 0)
         t:SetWidth(w - 18)
@@ -219,8 +258,15 @@ local function List(x, y, w, rows, onClick, render)
             local it = self.items[idx]
             b.item, b.idx = it, idx
             if it then
-                local text, selected = render(it, idx)
+                local text, selected, icon = render(it, idx)
                 b.text:SetText(text)
+                if icon then
+                    b.icon:SetTexture("Interface\\Icons\\" .. icon); b.icon:Show()
+                    b.text:SetPoint("LEFT", b, "LEFT", 22, 0); b.text:SetWidth(w - 36)
+                else
+                    b.icon:Hide()
+                    b.text:SetPoint("LEFT", b, "LEFT", 4, 0); b.text:SetWidth(w - 18)
+                end
                 if selected then b.bg:Show() else b.bg:Hide() end
                 b:Show()
             else
@@ -261,13 +307,17 @@ end
 ------------------------------------------------------------------------
 -- Шапка: что открыто сейчас, масштаб, свернуть, закрыть
 ------------------------------------------------------------------------
-local title = f:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-title:SetPoint("TOPLEFT", f, "TOPLEFT", 20, -18)
+local banner = f:CreateTexture(nil, "OVERLAY")
+banner:SetTexture("Interface\\DialogFrame\\UI-DialogBox-Header")
+banner:SetWidth(360); banner:SetHeight(64)
+banner:SetPoint("TOP", f, "TOP", 0, 12)
+local title = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+title:SetPoint("TOP", f, "TOP", 0, -1)
 title:SetText("Мастерская Хроник  |cff999999v" .. VERSION .. "|r")
 
 local ctxText = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-ctxText:SetPoint("TOPLEFT", f, "TOPLEFT", CX, -42)
-ctxText:SetWidth(CW)
+ctxText:SetPoint("TOPLEFT", f, "TOPLEFT", CX, -30)
+ctxText:SetWidth(CW - 170)
 ctxText:SetJustifyH("LEFT")
 
 local close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
@@ -280,9 +330,9 @@ local function SetScale(s)
 end
 local mini -- свёрнутая панель (ниже)
 cur = f
-Btn("A−", 30, W - 150, -14, function() SetScale(f:GetScale() - 0.1) end, "Мельче", "Уменьшить окно билдера.")
-Btn("A+", 30, W - 118, -14, function() SetScale(f:GetScale() + 0.1) end, "Крупнее", "Увеличить окно билдера.")
-Btn("_", 26, W - 84, -14, function() f:Hide(); mini:Show(); if DB then DB.mini = true end end,
+Btn("A−", 30, W - 150, -26, function() SetScale(f:GetScale() - 0.1) end, "Мельче", "Уменьшить окно билдера.")
+Btn("A+", 30, W - 118, -26, function() SetScale(f:GetScale() + 0.1) end, "Крупнее", "Увеличить окно билдера.")
+Btn("_", 26, W - 84, -26, function() f:Hide(); mini:Show(); if DB then DB.mini = true end end,
     "Свернуть", "Оставить маленькую панель запуска главы. Развернуть — кнопкой на ней или /sb.")
 
 local function UpdateContext()
@@ -301,11 +351,43 @@ end
 -- Меню слева и страницы
 ------------------------------------------------------------------------
 local side = CreateFrame("Frame", nil, f)
-side:SetPoint("TOPLEFT", f, "TOPLEFT", 14, -40)
+side:SetPoint("TOPLEFT", f, "TOPLEFT", 25, -23)
 side:SetWidth(SIDE_W)
-side:SetHeight(H - 40 - 70)
-side:SetBackdrop(PANEL)
-side:SetBackdropColor(0, 0, 0, 0.6)
+side:SetHeight(H - 110)
+local parch = side:CreateTexture(nil, "BACKGROUND")
+parch:SetTexture(AF .. "UI-Achievement-Parchment")
+parch:SetAllPoints(side)
+local wm = side:CreateTexture(nil, "BORDER")
+wm:SetTexture(AF .. "UI-Achievement-AchievementWatermark")
+wm:SetWidth(SIDE_W); wm:SetHeight(SIDE_W)
+wm:SetPoint("BOTTOMLEFT", side, "BOTTOMLEFT", 0, 0)
+wm:SetAlpha(0.5)
+
+-- Кнопка меню как категория в окне достижений
+local function NavBtn(text, y, onClick, tipTitle, tipText)
+    local b = CreateFrame("Button", nil, side)
+    b:SetWidth(SIDE_W - 12); b:SetHeight(24)
+    b:SetPoint("TOPLEFT", side, "TOPLEFT", 6, y)
+    local bg = b:CreateTexture(nil, "BACKGROUND")
+    bg:SetTexture(AF .. "UI-Achievement-Category-Background")
+    bg:SetTexCoord(0, 0.6640625, 0, 1)
+    bg:SetPoint("TOPLEFT", b, "TOPLEFT", 0, 0); bg:SetPoint("TOPRIGHT", b, "TOPRIGHT", 0, 0)
+    bg:SetHeight(32)
+    local hl = b:CreateTexture(nil, "HIGHLIGHT")
+    hl:SetTexture(AF .. "UI-Achievement-Category-Highlight")
+    hl:SetTexCoord(0, 0.6640625, 0, 1)
+    hl:SetBlendMode("ADD")
+    hl:SetPoint("TOPLEFT", b, "TOPLEFT", 0, 0); hl:SetPoint("BOTTOMRIGHT", b, "BOTTOMRIGHT", -1, -7)
+    b:SetHighlightTexture(hl)
+    local fs = b:CreateFontString(nil, "ARTWORK", "GameFontNormalLeftBottom")
+    fs:SetPoint("BOTTOMLEFT", b, "BOTTOMLEFT", 16, 4)
+    fs:SetText(text)
+    b.label = fs
+    function b:SetText(t) self.label:SetText(t) end
+    b:SetScript("OnClick", onClick)
+    Tip(b, tipTitle, tipText)
+    return b
+end
 
 local pages, navs = {}, {}
 local NAV = {
@@ -317,9 +399,9 @@ local NAV = {
 }
 local function Page()
     local p = CreateFrame("Frame", nil, f)
-    p:SetPoint("TOPLEFT", f, "TOPLEFT", CX, -60)
+    p:SetPoint("TOPLEFT", f, "TOPLEFT", CX, -56)
     p:SetWidth(CW)
-    p:SetHeight(H - 60 - 74)
+    p:SetHeight(H - 56 - 90)
     p:Hide()
     return p
 end
@@ -329,7 +411,8 @@ local function ShowTab(name)
     if not pages[name] then name = "route" end
     for k, page in pairs(pages) do
         if k == name then page:Show() else page:Hide() end
-        navs[k]:SetText(k == name and ("|cffffffff> " .. navs[k].title .. "|r") or navs[k].title)
+        navs[k]:SetText(k == name and ("|cffffffff" .. navs[k].title .. "|r") or navs[k].title)
+        if k == name then navs[k]:LockHighlight() else navs[k]:UnlockHighlight() end
     end
     if DB then DB.tab = name end
     if OnTab[name] then OnTab[name]() end
@@ -337,13 +420,13 @@ end
 
 for i, n in ipairs(NAV) do
     pages[n.key] = Page()
-    local b = Btn(n.title, SIDE_W - 12, 6, -8 - (i - 1) * 28, function() ShowTab(n.key) end, n.title, n.tip, side)
+    local b = NavBtn(n.title, -10 - (i - 1) * 30, function() ShowTab(n.key) end, n.title, n.tip)
     b.title = n.title
     navs[n.key] = b
 end
-Btn("Армори", SIDE_W - 12, 6, -8 - #NAV * 28 - 12, function()
+NavBtn("Армори", -10 - #NAV * 30 - 14, function()
     if SlashCmdList["CHRONICLESARMORY"] then SlashCmdList["CHRONICLESARMORY"]("") end
-end, "Армори (/arm)", "Справочник предметов, заклинаний, аур, NPC и объектов: примерить, выдать, дать NPC сцены.", side)
+end, "Армори (/arm)", "Справочник предметов, заклинаний, аур, NPC и объектов: примерить, выдать, дать NPC сцены.")
 
 local NO_SERVER = "|cffff6060Сервер не ответил. На сервере: cd ~/wot && git pull, затем reload ale.|r"
 
@@ -351,8 +434,8 @@ local NO_SERVER = "|cffff6060Сервер не ответил. На сервер
 -- Низ окна: запуск главы и ответ сервера
 ------------------------------------------------------------------------
 local bar = CreateFrame("Frame", nil, f)
-bar:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 14, 14)
-bar:SetWidth(W - 28)
+bar:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 25, 23)
+bar:SetWidth(W - 50)
 bar:SetHeight(58)
 bar:SetBackdrop(PANEL)
 bar:SetBackdropColor(0, 0, 0, 0.6)
@@ -518,9 +601,8 @@ ptList = List(0, -88, COL, 12, function(pt)
     chap.selClicked = pt.name
     RefreshChap()
 end, function(pt)
-    local mark = pt.set and "|cff88ff88[+]|r" or "|cffff6060[  ]|r"
-    local extra = pt.set and ("  |cff999999" .. (pt.dist ~= "" and (pt.dist .. " м") or "") .. "|r") or ""
-    return mark .. " " .. pt.name .. extra, pt.name == chap.sel
+    local extra = pt.set and ("  |cff999999" .. (pt.dist ~= "" and (pt.dist .. " м") or "") .. "|r") or "  |cffff6060не поставлена|r"
+    return pt.name .. extra, pt.name == chap.sel, pt.set and "INV_Misc_Map_01" or "INV_Misc_QuestionMark"
 end)
 local ptDesc = Label("Клик — выбрать, второй клик — перенестись.", 0, -330, nil, COL)
 local function WithPoint(fn) return function() if chap.sel then fn(chap.sel) end end end
@@ -621,11 +703,16 @@ OnTab.chap = ChapterDump
 -- Раздел «Сцена»: слева сцены и элементы, справа свойства выбранного
 ------------------------------------------------------------------------
 cur = pages.scene
+-- Три колонки: список сцены | 3D-просмотр | свойства выбранного
+local LC = 210
+local MX, MW = LC + 8, 170
+local IX = MX + MW + 8
+local IC = CW - IX
 local Refresh, RefreshFiles
 
 -- Слева сверху: какая сцена
-local eScene = Edit(COL - 64, 0, 0, "prologue_horde", "Имя сцены", "Латиницей, без пробелов. Выбери из списка ниже или впиши новое.")
-local ddFiles = Drop(COL - 40, 0, 20, function()
+local eScene = Edit(LC - 64, 0, 0, "prologue_horde", "Имя сцены", "Латиницей, без пробелов. Выбери из списка ниже или впиши новое.")
+local ddFiles = Drop(LC - 40, 0, 20, function()
     for _, r in ipairs(files) do
         DropItem(string.format("%s  |cff999999(NPC %s, карта %s)|r", r.id, r.npcs, r.map), r.id == fileSel, function()
             fileSel = r.id
@@ -635,7 +722,7 @@ local ddFiles = Drop(COL - 40, 0, 20, function()
     end
 end)
 local function SceneName() return Val(eScene) end
-local B4 = math.floor((COL - 9) / 4)
+local B4 = math.floor((LC - 9) / 4)
 Btn("Открыть", B4, 0, -24, function() Do("edit " .. SceneName()) end, "Открыть сцену", "Поставить NPC сцены в мир для правки (.scene edit).")
 Btn("Новая", B4, B4 + 3, -24, function() Do("new " .. SceneName()) end, "Новая сцена", "Создать сцену с этим именем. Точка души сцены = где ты стоишь (.scene new).")
 Btn("Сохр.", B4, (B4 + 3) * 2, -24, function() Do("save") end, "Сохранить", "Записать расстановку в файл (.scene save).")
@@ -651,13 +738,13 @@ local sceneMore = {
     { "Пролог за Орду", function() Send(".prologue horde") end },
     { "Пролог за Альянс", function() Send(".prologue alliance") end },
 }
-local ddMore = Drop(0, -50, COL - 32, function()
+local ddMore = Drop(0, -50, LC - 32, function()
     for _, m in ipairs(sceneMore) do
         DropItem(m[1], false, function() m[2](SceneName()) end)
     end
 end)
 
-local summary = Label("Сцена не открыта", 0, -80, "GameFontNormal", COL)
+local summary = Label("Сцена не открыта", 0, -80, "GameFontNormal", LC)
 local function Describe(r, long)
     if r.kind == "npc" then
         local s = string.format("%d. %s", r.i, r.name ~= "" and r.name or ("NPC " .. r.entry))
@@ -675,8 +762,11 @@ local function Describe(r, long)
     end
     return string.format("%d. Объект %s  |cff999999%s м|r", r.i, r.entry, r.dist)
 end
-local elemList = List(0, -98, COL, 12, function(r) Do("pick " .. r.kind .. " " .. r.i) end, function(r)
-    return Describe(r), r.kind == state.selKind and r.i == state.selI
+local ACT_ICON = { stand = "Ability_Warrior_DefensiveStance", wander = "Ability_Tracking", patrol = "Ability_Rogue_Sprint",
+    walk = "Spell_Nature_Swiftness", follow = "Ability_Hunter_BeastCall", attack = "Ability_Warrior_Charge" }
+local elemList = List(0, -98, LC, 12, function(r) Do("pick " .. r.kind .. " " .. r.i) end, function(r)
+    local icon = r.kind == "obj" and "INV_Misc_Bag_10" or ((r.faction ~= "35" and r.act == "stand") and "Ability_Warrior_OffensiveStance" or ACT_ICON[r.act or "stand"])
+    return Describe(r), r.kind == state.selKind and r.i == state.selI, icon
 end)
 
 -- Слева снизу: поставить
@@ -687,25 +777,73 @@ Btn("NPC", 50, 132, -374, function()
     local tag = Val(eTag)
     Do("npc " .. Val(eEntry) .. (tag ~= "" and (" " .. tag) or ""))
 end, "Поставить NPC", "На твоё место, лицом туда же, куда смотришь ты (.scene npc entry метка).")
-local eCount = Edit(24, 0, -398, "8", "Сколько в круге", "")
-Label("шт  радиус", 34, -402)
-local eRadius = Edit(24, 96, -398, "10", "Радиус круга, м", "")
-Label("аним.", 128, -402)
-local eRingEmote = Edit(34, 158, -398, "468", "Анимация в круге", "468 — руки вверх, 0 — без анимации.")
-Btn("ОК", 34, COL - 34, -398, function()
+local eCount = Edit(22, 0, -398, "8", "Сколько в круге", "")
+Label("шт   r", 32, -402)
+local eRadius = Edit(22, 60, -398, "10", "Радиус круга, м", "")
+Label("аним.", 94, -402)
+local eRingEmote = Edit(30, 124, -398, "468", "Анимация в круге", "468 — руки вверх, 0 — без анимации.")
+Btn("ОК", 34, LC - 34, -398, function()
     Do("ring " .. Val(eEntry) .. " " .. Val(eCount) .. " " .. Val(eRadius) .. " " .. Val(eRingEmote))
 end, "Поставить круг", "Круг NPC вокруг тебя (.scene ring entry шт радиус анимация).")
 
+-- В середине: 3D-просмотр выбранного NPC (модель шаблона существа; поворот — мышью или стрелками)
+cur = pages.scene
+Header("Просмотр", MX, 0, MW)
+local mbox = CreateFrame("Frame", nil, pages.scene)
+mbox:SetPoint("TOPLEFT", pages.scene, "TOPLEFT", MX, -20)
+mbox:SetWidth(MW); mbox:SetHeight(300)
+mbox:SetBackdrop(PANEL)
+mbox:SetBackdropColor(0, 0, 0, 0.7)
+local model = CreateFrame("PlayerModel", "ChroniclesEditorModel", mbox)
+model:SetPoint("TOPLEFT", mbox, "TOPLEFT", 4, -4)
+model:SetPoint("BOTTOMRIGHT", mbox, "BOTTOMRIGHT", -4, 4)
+model.facing = 0
+model:EnableMouse(true)
+model:SetScript("OnMouseDown", function(self) self.dragX = GetCursorPosition() end)
+model:SetScript("OnMouseUp", function(self) self.dragX = nil end)
+model:SetScript("OnUpdate", function(self)
+    if not self.dragX then return end
+    local x = GetCursorPosition()
+    self.facing = self.facing + (x - self.dragX) * 0.02
+    self.dragX = x
+    self:SetFacing(self.facing)
+end)
+local modelName = Label("", MX, -324, "GameFontHighlight", MW)
+modelName:SetJustifyH("CENTER")
+local modelNote = Label("", MX, -340, "GameFontDisableSmall", MW)
+modelNote:SetJustifyH("CENTER")
+Btn("<", 40, MX, -364, function() model.facing = model.facing + 0.4; model:SetFacing(model.facing) end, "Повернуть", "Модель в окне, не NPC в мире.")
+Btn(">", 40, MX + MW - 40, -364, function() model.facing = model.facing - 0.4; model:SetFacing(model.facing) end, "Повернуть", "Модель в окне, не NPC в мире.")
+local modelEntry
+local function ShowModel(r)
+    if not r or r.kind ~= "npc" then
+        model:ClearModel(); modelEntry = nil
+        modelName:SetText(r and ("Объект " .. r.entry) or "")
+        modelNote:SetText(r and "объект в окне не показывается" or "выбери NPC")
+        return
+    end
+    modelName:SetText(r.name ~= "" and r.name or ("NPC " .. r.entry))
+    modelNote:SetText("entry " .. r.entry .. (r.display ~= "" and ", своя модель видна только в мире" or ""))
+    if modelEntry ~= r.entry then
+        modelEntry = r.entry
+        model:ClearModel()
+        local ok = pcall(model.SetCreature, model, tonumber(r.entry))
+        if not ok then modelNote:SetText("клиент ещё не знает этого NPC: подойди к нему") end
+        model.facing = 0.6
+        model:SetFacing(model.facing)
+    end
+end
+
 -- Справа: выбранное
 cur = pages.scene
-Header("Выбранное", RX, 0)
-local selText = Label("ничего не выбрано", RX, -20, "GameFontHighlightSmall", COL)
+Header("Выбранное", IX, 0)
+local selText = Label("ничего не выбрано", IX, -20, "GameFontHighlightSmall", IC)
 selText:SetHeight(28)
 selText:SetJustifyV("TOP")
-Btn("Ближайший", 80, RX, -50, function() Do("sel") end, "Выбрать ближайшего", "Ближайший к тебе NPC или объект сцены (.scene sel).")
-Btn("Сюда", 54, RX + 82, -50, function() Do("move") end, "Сюда", "Переставить выбранного на твоё место (.scene move).")
-Btn("Ко мне", 60, RX + 138, -50, function() Do("face") end, "Лицом ко мне", "Повернуть выбранного к тебе (.scene face).")
-ConfirmBtn("Удалить", COL - 200, RX + 200, -50, function() Do("del") end, "Удалить", "Убрать выбранного из сцены (.scene del).")
+Btn("Ближайший", 80, IX, -50, function() Do("sel") end, "Выбрать ближайшего", "Ближайший к тебе NPC или объект сцены (.scene sel).")
+Btn("Сюда", 54, IX + 82, -50, function() Do("move") end, "Сюда", "Переставить выбранного на твоё место (.scene move).")
+Btn("Ко мне", 60, IX + 138, -50, function() Do("face") end, "Лицом ко мне", "Повернуть выбранного к тебе (.scene face).")
+ConfirmBtn("Удалить", IC - 200, IX + 200, -50, function() Do("del") end, "Удалить", "Убрать выбранного из сцены (.scene del).")
 
 -- Свойства выбранного — три вкладки: Вид, Поведение, Сдвиг
 local subs, subBtns = {}, {}
@@ -729,8 +867,8 @@ local SUBS = { { "look", "Вид", "Имя, метка, модель, разме
     { "act", "Поведение", "Стоит, бродит, патруль по точкам, идёт за тобой, нападает. Сторона и реакция." },
     { "move", "Сдвиг", "Подвинуть и повернуть выбранного стрелками." } }
 for i, sb in ipairs(SUBS) do
-    local w = math.floor((COL - 8) / 3)
-    subBtns[sb[1]] = Btn(sb[2], w, RX + (i - 1) * (w + 4), -76, function() ShowSub(sb[1]) end, sb[2], sb[3])
+    local w = math.floor((IC - 8) / 3)
+    subBtns[sb[1]] = Btn(sb[2], w, IX + (i - 1) * (w + 4), -76, function() ShowSub(sb[1]) end, sb[2], sb[3])
     subBtns[sb[1]].title = sb[2]
 end
 
@@ -741,36 +879,36 @@ local function SetName()
     local name, sub = Val(eName), Val(eSub)
     if name ~= "" then Do("name " .. name .. (sub ~= "" and (" ; " .. sub) or "")) end
 end
-eName = Field("Имя", RX, -78, FL, COL - FL - 50, "", SetName, "Имя", "Имя над головой (.scene name Имя ; Подпись).")
-eSub = Field("Подпись", RX, -102, FL, COL - FL - 50, "", SetName, "Подпись", "Строка под именем, например <Сотник>. Пусто — без подписи.")
-local eSelTag = Field("Метка", RX, -126, FL, 70, "", function(v) Do("tag " .. v) end, "Метка", "По метке глава находит NPC (.scene tag).")
-local eModel = Field("Модель", RX, -150, FL, 70, "", function(v) Do("model " .. v) end, "Модель (display id)", "Внешний вид. Найти можно в «Армори» → NPC (.scene model).")
-local eScale = Field("Размер", RX, -174, FL, 70, "1", function(v) Do("scale " .. v) end, "Размер", "1 — обычный, 1.5 — в полтора раза больше (.scene scale).")
-local eEmote = Field("Анимация", RX, -198, FL, 70, "468", function(v) Do("emote " .. v) end, "Анимация", "Номер эмоции: 468 — руки вверх, 0 — нет (.scene emote).")
+eName = Field("Имя", IX, -78, FL, IC - FL - 50, "", SetName, "Имя", "Имя над головой (.scene name Имя ; Подпись).")
+eSub = Field("Подпись", IX, -102, FL, IC - FL - 50, "", SetName, "Подпись", "Строка под именем, например <Сотник>. Пусто — без подписи.")
+local eSelTag = Field("Метка", IX, -126, FL, 70, "", function(v) Do("tag " .. v) end, "Метка", "По метке глава находит NPC (.scene tag).")
+local eModel = Field("Модель", IX, -150, FL, 70, "", function(v) Do("model " .. v) end, "Модель (display id)", "Внешний вид. Найти можно в «Армори» → NPC (.scene model).")
+local eScale = Field("Размер", IX, -174, FL, 70, "1", function(v) Do("scale " .. v) end, "Размер", "1 — обычный, 1.5 — в полтора раза больше (.scene scale).")
+local eEmote = Field("Анимация", IX, -198, FL, 70, "468", function(v) Do("emote " .. v) end, "Анимация", "Номер эмоции: 468 — руки вверх, 0 — нет (.scene emote).")
 
 local castTarget = "soul"
-Label("Каст", RX, -230)
-local eCast = Edit(52, RX + FL, -226, "", "Заклинание", "Номер заклинания. Найти — в «Армори».")
+Label("Каст", IX, -230)
+local eCast = Edit(52, IX + FL, -226, "", "Заклинание", "Номер заклинания. Найти — в «Армори».")
 local bTarget
-bTarget = Btn("на душу", 64, RX + FL + 60, -226, function()
+bTarget = Btn("на душу", 64, IX + FL + 60, -226, function()
     castTarget = (castTarget == "soul") and "self" or "soul"
     bTarget:SetText(castTarget == "soul" and "на душу" or "на себя")
 end, "Цель каста", "На душу сцены или на себя.")
-local eEvery = Edit(22, RX + FL + 126, -226, "0", "Повтор, с", "0 — один раз при показе сцены.")
-Btn("ОК", 34, RX + COL - 34, -226, function()
+local eEvery = Edit(22, IX + FL + 126, -226, "0", "Повтор, с", "0 — один раз при показе сцены.")
+Btn("ОК", 34, IX + IC - 34, -226, function()
     if Val(eCast) ~= "" then Do("cast " .. Val(eCast) .. " " .. castTarget .. " " .. Val(eEvery)) end
 end, "Каст", "(.scene cast заклинание цель секунды)")
-Btn("Убрать каст", 96, RX, -250, function() Do("cast 0") end, "Убрать каст", "(.scene cast 0)")
-Btn("Всем руки вверх", COL - 100, RX + 100, -250, function() Do("emoteall 468") end, "Всем руки вверх", "Анимация 468 всем NPC сцены (.scene emoteall 468).")
-Label("|cff999999Экипировка и ауры — в «Армори».|r", RX, -280, nil, COL)
+Btn("Убрать каст", 96, IX, -250, function() Do("cast 0") end, "Убрать каст", "(.scene cast 0)")
+Btn("Всем руки вверх", IC - 100, IX + 100, -250, function() Do("emoteall 468") end, "Всем руки вверх", "Анимация 468 всем NPC сцены (.scene emoteall 468).")
+Label("|cff999999Экипировка и ауры — в «Армори».|r", IX, -280, nil, IC)
 
 -- Крестовина сдвига: стрелки относительно твоего взгляда
 cur = Sub("move", 148)
-Header("Сдвиг выбранного (от твоего взгляда)", RX, -254)
-local eStep = Edit(30, RX + COL - 38, -276, "0.5", "Шаг, м", "На сколько метров за одно нажатие.")
-Label("шаг, м", RX + COL - 84, -280)
+Header("Сдвиг выбранного (от твоего взгляда)", IX, -254)
+local eStep = Edit(30, IX + IC - 38, -276, "0.5", "Шаг, м", "На сколько метров за одно нажатие.")
+Label("шаг, м", IX + IC - 84, -280)
 local function Nudge(axis) return function() Do("nudge " .. axis .. " " .. Val(eStep)) end end
-local PX, PY, PS = RX + 4, -276, 40
+local PX, PY, PS = IX + 4, -276, 40
 Btn("Пов", PS, PX, PY, function() Do("nudge rot 15") end, "Повернуть влево", "+15° (.scene nudge rot 15)")
 Btn("^", PS, PX + PS + 2, PY, Nudge("f"), "Вперёд", "(.scene nudge f шаг)")
 Btn("Пов", PS, PX + (PS + 2) * 2, PY, function() Do("nudge rot -15") end, "Повернуть вправо", "−15° (.scene nudge rot -15)")
@@ -789,56 +927,79 @@ local ACT_TITLE = {}
 for _, a in ipairs(ACTS) do ACT_TITLE[a[1]] = a[2] end
 local actSel = { act = "stand" }
 local eActArg
-local ddAct = Drop(RX + 40, -78, 140, function()
-    for _, a in ipairs(ACTS) do
-        DropItem(a[2], actSel.act == a[1], function()
-            actSel.act = a[1]
-            UIDropDownMenu_SetText(ddAct, a[2])
-            if a[1] == "attack" then
-                local t = Val(eActArg)
-                if t == "" or tonumber(t) then Send(".scene act attack") else Do("act attack " .. t) end
-            elseif a[1] == "wander" then Do("act wander " .. (tonumber(Val(eActArg)) or 8))
-            else Do("act " .. a[1]) end
-        end)
-    end
-end)
-Label("Что", RX, -82)
-local actArgLabel = Label("Радиус / метка цели", RX, -108)
-eActArg = Edit(70, RX + 118, -104, "", "Радиус или цель",
+-- Поведение — ряд квадратных кнопок-иконок (как панель действий)
+local actBtns = {}
+local ACT_ICON2 = { stand = "Ability_Warrior_DefensiveStance", wander = "Ability_Tracking", patrol = "Ability_Rogue_Sprint",
+    walk = "Spell_Nature_Swiftness", follow = "Ability_Hunter_BeastCall", attack = "Ability_Warrior_Charge" }
+local function PickAct(a)
+    if a == "attack" then
+        local t = Val(eActArg)
+        if t == "" or tonumber(t) then Send(".scene act attack") else Do("act attack " .. t) end
+    elseif a == "wander" then Do("act wander " .. (tonumber(Val(eActArg)) or 8))
+    else Do("act " .. a) end
+end
+for i, a in ipairs(ACTS) do
+    local b = CreateFrame("CheckButton", nil, cur, "ActionButtonTemplate")
+    b:SetWidth(32); b:SetHeight(32)
+    b:SetPoint("TOPLEFT", cur, "TOPLEFT", IX + 2 + (i - 1) * 40, -76)
+    local ic = b:CreateTexture(nil, "ARTWORK")
+    ic:SetAllPoints(b)
+    ic:SetTexture("Interface\\Icons\\" .. ACT_ICON2[a[1]])
+    b:SetScript("OnClick", function(self) self:SetChecked(actSel.act == a[1]); PickAct(a[1]) end)
+    Tip(b, a[2], ({ stand = "Стоит на месте (.scene act stand).", wander = "Бродит в радиусе — радиус в поле ниже (.scene act wander r).",
+        patrol = "Ходит по точкам пути по кругу (.scene act patrol).", walk = "Идёт по точкам один раз и встаёт (.scene act walk).",
+        follow = "Идёт за тобой (игроком сцены) (.scene act follow).", attack = "Нападает на NPC сцены — метка цели в поле ниже (.scene act attack метка)." })[a[1]])
+    b.act = a[1]
+    actBtns[#actBtns + 1] = b
+end
+local function SyncActs() for _, b in ipairs(actBtns) do b:SetChecked(b.act == actSel.act) end end
+local actName = Label("", IX, -114, "GameFontHighlight", IC)
+local actArgLabel = Label("Радиус / метка цели", IX, -136)
+eActArg = Edit(70, IX + 118, -132, "", "Радиус или цель",
     "Для «Бродит рядом» — радиус в метрах. Для «Нападает» — метка NPC сцены, на которого нападать.")
-Btn("ОК", 34, RX + COL - 34, -104, function()
+Btn("ОК", 34, IX + IC - 34, -132, function()
     local v = Val(eActArg)
     if actSel.act == "wander" then Do("act wander " .. (tonumber(v) or 8))
     elseif actSel.act == "attack" and v ~= "" then Do("act attack " .. v) end
 end, "Применить", "Радиус блуждания или цель атаки.")
 
-Header("Путь (патруль)", RX, -134)
-local pathText = Label("Точек нет", RX, -154, nil, COL)
-local w4 = math.floor((COL - 6) / 3)
-Btn("+ Точка здесь", w4, RX, -170, function() Do("wp add") end, "Точка пути здесь",
+Header("Путь (патруль)", IX, -162)
+local pathText = Label("Точек нет", IX, -182, nil, IC)
+local w4 = math.floor((IC - 6) / 3)
+Btn("+ Точка здесь", w4, IX, -198, function() Do("wp add") end, "Точка пути здесь",
     "Встань, куда NPC должен идти, и нажми. Первая точка включает патруль (.scene wp add).")
-Btn("− Последняя", w4, RX + w4 + 3, -170, function() Do("wp undo") end, "Убрать последнюю точку", "(.scene wp undo)")
-ConfirmBtn("Очистить", w4, RX + (w4 + 3) * 2, -170, function() Do("wp clear") end, "Очистить путь", "NPC снова стоит (.scene wp clear).")
+Btn("− Последняя", w4, IX + w4 + 3, -198, function() Do("wp undo") end, "Убрать последнюю точку", "(.scene wp undo)")
+ConfirmBtn("Очистить", w4, IX + (w4 + 3) * 2, -198, function() Do("wp clear") end, "Очистить путь", "NPC снова стоит (.scene wp clear).")
 local bRun
-bRun = Btn("Шагом", w4, RX, -194, function() Do("run " .. (actSel.run and "off" or "on")) end,
+bRun = Btn("Шагом", w4, IX, -222, function() Do("run " .. (actSel.run and "off" or "on")) end,
     "Шагом / бегом", "Как NPC двигается (.scene run on|off).")
-Btn("Точки в чат", w4 * 2 + 3, RX + w4 + 3, -194, function() Scene("wp list") end, "Точки пути в чат", "Координаты точек и расстояние до них (.scene wp list).")
+Btn("Точки в чат", w4 * 2 + 3, IX + w4 + 3, -222, function() Scene("wp list") end, "Точки пути в чат", "Координаты точек и расстояние до них (.scene wp list).")
 
-Header("Бой", RX, -222)
-local w2 = math.floor((COL - 4) / 2)
-Btn("Враг игроков", w2, RX, -242, function() Do("hostile") end, "Враг игроков",
+Header("Бой", IX, -250)
+local w2 = math.floor((IC - 4) / 2)
+Btn("Враг игроков", w2, IX, -270, function() Do("hostile") end, "Враг игроков",
     "Сторона 14 и нападает сам: бьёт игроков рядом. Проверяй с .gm off (.scene hostile).")
-Btn("Мирный", w2, RX + w2 + 4, -242, function() Do("friendly") end, "Мирный", "Сторона 35, не нападает (.scene friendly).")
+Btn("Мирный", w2, IX + w2 + 4, -270, function() Do("friendly") end, "Мирный", "Сторона 35, не нападает (.scene friendly).")
 local REACTS = { { "passive", "Не отвечает" }, { "defensive", "Отвечает на удар" }, { "aggressive", "Нападает сам" } }
-Label("Реакция", RX, -298)
-local ddReact = Drop(RX + FL, -294, 120, function()
+Label("Реакция", IX, -326)
+local ddReact = Drop(IX + FL, -322, 120, function()
     for _, r in ipairs(REACTS) do
         DropItem(r[2], actSel.react == r[1], function() Do("react " .. r[1]) end)
     end
 end)
-local eFaction = Field("Сторона", RX, -268, FL, 50, "35", function(v) Do("faction " .. v) end, "Сторона (faction)",
-    "35 — дружелюбный, 14 — враг всем, 11 — Штормград, 29 — Оргриммар. NPC разных сторон дерутся друг с другом.")
-Label("|cff999999Бой в сцене: орку — сторона 29, человеку — 11 и «Нападает на NPC» с меткой орка.|r", RX, -326, nil, COL)
+Label("Сторона", IX, -300)
+local FACTIONS = { { 29, "Орда (29)" }, { 11, "Альянс (11)" }, { 14, "Враг всем (14)" }, { 35, "Мирный (35)" } }
+local ddFaction = Drop(IX + FL, -296, 120, function()
+    for _, fa in ipairs(FACTIONS) do
+        DropItem(fa[2], tostring(fa[1]) == tostring(actSel.faction), function() Do("faction " .. fa[1]) end)
+    end
+end)
+local eFaction = { SetText = function(_, v)
+    local t = "сторона " .. tostring(v)
+    for _, fa in ipairs(FACTIONS) do if tostring(fa[1]) == tostring(v) then t = fa[2] end end
+    UIDropDownMenu_SetText(ddFaction, t)
+end }
+Label("|cff999999Бой в сцене: орку — сторона «Орда», человеку — «Альянс» и «Нападает» с меткой орка.|r", IX, -352, nil, IC)
 
 Refresh = function()
     if not state.id then
@@ -852,6 +1013,7 @@ Refresh = function()
     for idx, r in ipairs(state.rows) do
         if r.kind == state.selKind and r.i == state.selI then selected = r; elemList:Show(idx) end
     end
+    ShowModel(selected)
     if selected then
         selText:SetText(Describe(selected, true))
         if selected.kind == "npc" then
@@ -860,8 +1022,9 @@ Refresh = function()
             eEmote:SetText(selected.emote)
             eName:SetText(selected.name)
             eSelTag:SetText(selected.tag)
-            actSel.act, actSel.run, actSel.react = selected.act, selected.run, selected.react
-            UIDropDownMenu_SetText(ddAct, ACT_TITLE[selected.act] or selected.act)
+            actSel.act, actSel.run, actSel.react, actSel.faction = selected.act, selected.run, selected.react, selected.faction
+            SyncActs()
+            actName:SetText(ACT_TITLE[selected.act] or selected.act)
             for _, r in ipairs(REACTS) do if r[1] == selected.react then UIDropDownMenu_SetText(ddReact, r[2]) end end
             bRun:SetText(selected.run and "Бегом" or "Шагом")
             eFaction:SetText(selected.faction)
@@ -1012,7 +1175,7 @@ local function OnScn(line)
             display = p[5] or "", scale = p[6] or "1", emote = p[7] or "0", dist = p[8] or "?",
             name = p[9] or "", cast = p[10] or "0", castTarget = p[11] or "soul", castEvery = p[12] or "0",
             act = p[13] or "stand", path = tonumber(p[14]) or 0, run = p[15] == "1", faction = p[16] or "35",
-            react = p[17] or "passive", target = p[18] or "", radius = p[19] or "8" })
+            react = p[17] or "passive", target = p[18] or "", radius = p[19] or "8", low = tonumber(p[20]) })
     elseif kind == "obj" then
         table.insert(state.pending, { kind = "obj", i = tonumber(p[2]), entry = p[3], dist = p[4] or "?" })
     elseif kind == "end" then
@@ -1085,6 +1248,7 @@ end
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("CHAT_MSG_SYSTEM")
 ev:RegisterEvent("ADDON_LOADED")
+ev:RegisterEvent("PLAYER_TARGET_CHANGED")
 ev:SetScript("OnEvent", function(self, event, arg1)
     if event == "ADDON_LOADED" and arg1 == ADDON then
         ChroniclesEditorDB = ChroniclesEditorDB or {}
@@ -1097,6 +1261,18 @@ ev:SetScript("OnEvent", function(self, event, arg1)
         if DB.pos then
             f:ClearAllPoints()
             f:SetPoint(DB.pos[1], UIParent, DB.pos[2], DB.pos[3], DB.pos[4])
+        end
+    elseif event == "PLAYER_TARGET_CHANGED" then
+        -- взял NPC сцены в цель — он выбирается в билдере (номер существа = последние 6 цифр GUID)
+        local g = UnitGUID("target")
+        local low = g and tonumber(g:sub(-6), 16)
+        if low and state.id then
+            for _, r in ipairs(state.rows) do
+                if r.kind == "npc" and r.low == low and not (state.selKind == "npc" and state.selI == r.i) then
+                    Do("pick npc " .. r.i)
+                    break
+                end
+            end
         end
     elseif event == "CHAT_MSG_SYSTEM" and type(arg1) == "string" then
         if arg1:sub(1, 5) == "[SCN]" then OnScn(arg1:sub(6)) else Watch(arg1) end

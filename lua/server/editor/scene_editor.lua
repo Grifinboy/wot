@@ -691,11 +691,13 @@ function Cmd.dump(p, st)
     local function dist(e) return string.format("%.1f", math.sqrt((e.x - px) ^ 2 + (e.y - py) ^ 2 + (e.z - pz) ^ 2)) end
     out(table.concat({ "begin", d.id, d.map, #d.npcs, #d.objects,
         st.sel and st.sel.kind or "", st.sel and st.sel.i or 0 }, "~"))
+    -- номер существа в мире: аддон выбирает NPC в списке, когда GM берёт его в цель
+    local function lowOf(guid) local c = Unit(p, guid); return c and c:GetGUIDLow() or 0 end
     for i, e in ipairs(d.npcs) do
         out(table.concat({ "npc", i, e.entry, e.tag or "", e.display or "", e.scale or 1, e.emote or 0, dist(e),
             ((e.name or ""):gsub("[~|]", "/")), e.cast or 0, e.castTarget or "soul", e.castEvery or 0,
             e.act or "stand", e.path and #e.path or 0, e.run and 1 or 0, e.faction or 35, e.react or "passive",
-            e.target or "", e.radius or 8 }, "~"))
+            e.target or "", e.radius or 8, lowOf(st.npcGuids[i]) }, "~"))
     end
     for i, e in ipairs(d.objects) do
         out(table.concat({ "obj", i, e.entry, dist(e) }, "~"))
