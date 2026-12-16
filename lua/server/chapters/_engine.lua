@@ -445,6 +445,9 @@ end
 function Run:Step()
     self.tick = self.tick + 1
     local players = self:Players(true)
+    -- кого враги могут атаковать: живые игроки не в режиме GM (.gm on — враги стоят, если цель только GM)
+    local targets = {}
+    for _, p in ipairs(players) do if not p:IsGM() then targets[#targets + 1] = p end end
 
     -- таймеры
     local due = {}
@@ -496,15 +499,19 @@ function Run:Step()
                 alive = alive + 1
                 enemyUnits[#enemyUnits + 1] = c
                 if not c:IsInCombat() then
-                    local target = Nearest(c, players, C.AGGRO_RANGE) or Nearest(c, allyUnits, C.AGGRO_RANGE)
+                    local target = Nearest(c, targets, C.AGGRO_RANGE) or Nearest(c, allyUnits, C.AGGRO_RANGE)
                     if not target and g.march and self.tick - g.lastFight >= C.STALL_SEC * TICKS_PER_SEC then
-                        target = Nearest(c, players, 100000) -- волна застоялась: идёт на игрока, где бы он ни был
+                        target = Nearest(c, targets, 100000) -- волна застоялась: идёт на игрока, где бы он ни был
                     end
                     if target then
                         c:AttackStart(target)
                     elseif g.march then
                         local e = self.enemies[c:GetGUIDLow()]
                         local dest = (g.march == true) and self.checkpoint or self.points[g.march]
+                        if not dest then -- нет контрольной точки этапа: идти к ближайшему игроку
+                            local pl = Nearest(c, players, 100000)
+                            if pl then dest = { x = pl:GetX(), y = pl:GetY(), z = pl:GetZ() } end
+                        end
                         if e and dest and (not e.marchAt or self.tick >= e.marchAt) then
                             e.marchAt = self.tick + C.MARCH_EVERY * TICKS_PER_SEC
                             c:MoveTo(1, dest.x, dest.y, dest.z, true)
