@@ -25,6 +25,7 @@ local C = {
     AGGRO_RANGE  = 30,      -- враги нападают на игроков/союзников в этом радиусе
     ALLY_RANGE   = 40,      -- союзники вступают в бой с врагами в этом радиусе
     ALLY_ASSIST  = 150,     -- и бегут на помощь игроку, если враг рядом с ним, а сами не дальше этого
+    ENEMY_FACTION = { horde = 11, alliance = 29 }, -- волны в главе Орды — сторона Штормграда, в главе Альянса — Оргриммара
     ALLY_POST    = true,    -- в начале этапа с точкой cp_<этап> бойцы-союзники идут к ней и держатся там
     MARCH_EVERY  = 4,       -- раз в столько секунд волна без цели снова идёт к точке (сек)
     STALL_SEC    = 30,      -- если волна столько секунд ни с кем не дерётся — идёт на ближайшего игрока где угодно
@@ -335,7 +336,10 @@ function Run:Wave(name, spec, where, onClear)
         local n = s[2] or 1
         -- меньше игроков — меньше врагов (одиночные противники, например боссы, не уменьшаются)
         if n > 1 and np < C.FULL_GROUP then n = math.max(1, math.ceil(n * (np + 1) / (C.FULL_GROUP + 1))) end
-        for _, c in ipairs(self:Spawn(s[1], where, { count = n, spread = 5 })) do
+        -- Сторона врагов: столица противника. Она точно враждебна и игрокам главы, и союзникам-NPC
+        -- (у «монстров» 14 вражда с NPC городов не гарантирована — союзники их не атаковали)
+        local fac = s.faction or self.def.enemyFaction or (self.def.team == "horde" and C.ENEMY_FACTION.horde or C.ENEMY_FACTION.alliance)
+        for _, c in ipairs(self:Spawn(s[1], where, { count = n, spread = 5, faction = fac })) do
             table.insert(g.guids, c:GetGUID())
             self.enemies[c:GetGUIDLow()] = { guid = c:GetGUID(), abilities = s.abilities, next = {} }
         end
@@ -939,6 +943,24 @@ local function OnCommand(_, p, command)
         Msg(p, string.format("Маяк сохранён: модель %d, размер %.1f, аура %d.", cfg.display, cfg.scale, cfg.spell or 0))
     elseif sub == "stop" then
         if run then Ch.Stop(run, p); Msg(p, "Глава остановлена") else Msg(p, "Глава здесь не идёт (ты в инстансе главы?)") end
+    elseif sub == "allies" then
+        -- Почему союзники не дерутся: кто записан бойцом, сторона, бой, ближайший враг
+        if not run then Msg(p, "Глава здесь не идёт — союзники есть только в идущей главе (.chapter restart)") return false end
+        local enemies = {}
+        for _, g in pairs(run.groups) do for _, guid in ipairs(g.guids) do local c = run:C(guid); if c and c:IsAlive() then enemies[#enemies + 1] = c end end end
+        local n = 0
+        for _, guid in pairs(run.allies) do
+            local a = run:C(guid)
+            if a then
+                n = n + 1
+                local near, nd = nil, nil
+                for _, e in ipairs(enemies) do local d = a:GetDistance(e); if not nd or d < nd then near, nd = e, d end end
+                Msg(p, string.format("%s: сторона %d, %s, ближайший враг %s", a:GetName(), a:GetFaction(),
+                    a:IsInCombat() and "в бою" or "не в бою", near and string.format("%s (сторона %d) в %.0f м", near:GetName(), near:GetFaction(), nd) or "нет"))
+            end
+        end
+        if n == 0 then Msg(p, "Бойцов нет: в сцене главы нет NPC с меткой из allies с fight = true (метки: " .. table.concat(run.def.tags or {}, ", ") .. ")") end
+        Msg(p, "Волн сейчас: " .. #enemies .. " врагов. Союзники сами видят врага за " .. C.ALLY_RANGE .. " м, бегут на помощь игроку за " .. C.ALLY_ASSIST .. " м")
     elseif sub == "clear" then
         -- Аварийная уборка инстанса: всё временное (созданное скриптами) в радиусе, даже если глава
         -- «потерялась» после reload ale (Lua забыл о ней, а NPC и объекты остались в мире)
