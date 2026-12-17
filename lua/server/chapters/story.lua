@@ -173,8 +173,9 @@ function St.Build(data)
         extraScenes = data.extraScenes, allies = data.allies or {}, reward = data.reward,
         tags = {}, npcs = data.npcs or {}, pointDesc = {}, points = {}, stageOrder = {},
         stagePoint = data.stagePoint or {}, stages = {}, story = true, stageTitle = {},
-        allyLeash = data.allyLeash, enemyFaction = data.enemyFaction,
+        allyLeash = data.allyLeash, enemyFaction = data.enemyFaction, enemyEntries = {},
     }
+    for _, en in pairs(data.enemies or {}) do if en.entry then def.enemyEntries[#def.enemyEntries + 1] = en.entry end end
     for _, n in ipairs(data.npcs or {}) do def.tags[#def.tags + 1] = n.tag end
     for _, p in ipairs(data.points or {}) do
         def.points[#def.points + 1] = p.name

@@ -27,6 +27,7 @@ local C = {
     ALLY_ASSIST  = 150,     -- и бегут на помощь игроку, если враг рядом с ним, а сами не дальше этого
     ARRIVE_SPREAD = 4,    -- строй союзников у точки прибытия arrive не шире этого (м)
     ARRIVE_AHEAD = 3,     -- на сколько впереди игрока (по взгляду точки arrive) встаёт строй
+    LEFTOVER_RANGE = 400, -- при запуске главы убрать в этом радиусе временных NPC главы от прошлых запусков
     ALLY_LEASH = 80,      -- союзник дальше этого от своего места бросает погоню и возвращается (allyLeash главы)
     ENEMY_FACTION = { horde = 11, alliance = 29 }, -- волны в главе Орды — сторона Штормграда, в главе Альянса — Оргриммара
     ALLY_POST    = true,    -- в начале этапа с точкой cp_<этап> бойцы-союзники идут к ней и держатся там
@@ -711,8 +712,27 @@ function Ch.Start(player, def)
         end
     end, C.TICK_MS, 0)
 
-    -- Сцена главы: союзники, декорации
+    -- Остатки прошлых запусков (после reload ale или сбоя Lua забыл о главе, а NPC остались): убрать
+    -- временных NPC тех же номеров рядом, чтобы герои не двоились
     local S = Chronicles.Scenes
+    do
+        local entries = {}
+        for _, t in ipairs(def.npcs or {}) do entries[tonumber(t.entry) or 0] = true end
+        for _, en in ipairs(def.enemyEntries or {}) do entries[en] = true end
+        local sids = { def.scene }
+        for _, sid in ipairs(def.extraScenes or {}) do sids[#sids + 1] = sid end
+        for _, sid in ipairs(sids) do
+            local data = S and S.Exists(sid) and S.Load(sid)
+            for _, e in ipairs(data and data.npcs or {}) do entries[e.entry] = true end
+        end
+        local n = 0
+        for _, c in ipairs(anchor:GetCreaturesInRange(C.LEFTOVER_RANGE) or {}) do
+            if entries[c:GetEntry()] and c:GetDBTableGUIDLow() == 0 then c:DespawnOrUnsummon(0); n = n + 1 end
+        end
+        if n > 0 then print("[Chronicles] глава " .. def.id .. ": убраны остатки прошлого запуска, NPC " .. n) end
+    end
+
+    -- Сцена главы: союзники, декорации
     if S and S.Exists(def.scene) then
         local data = Grounded(S.Load(def.scene), anchor:GetMap())
         local arrive = run.points.arrive
