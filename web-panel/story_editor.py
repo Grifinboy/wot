@@ -173,9 +173,12 @@ header{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:12px 16px
 header h1{font-size:18px;margin:0 10px 0 0}a{color:#9bbcff}
 button,input,select,textarea{font:inherit;border:1px solid #46515f;border-radius:5px;padding:6px 10px;background:#262d36;color:#e4e7eb}
 button{cursor:pointer}button:hover{background:#374351}.primary{border-color:#4f7dd6;color:#cfe0ff}.danger{color:#ffaaaa}
-#wrap{display:flex;height:calc(100vh - 58px)}#board{flex:1;overflow:auto;position:relative}
-#lanes{display:flex;gap:28px;padding:20px;position:relative;min-height:100%;align-items:flex-start}
+#wrap{display:flex;height:calc(100vh - var(--head,58px))}#board{flex:1;min-width:0;overflow:auto;position:relative;scrollbar-gutter:stable}
+#sizer{position:relative}#canvas{position:absolute;left:0;top:0;transform-origin:0 0}
+#lanes{display:flex;gap:28px;padding:20px;position:relative;align-items:flex-start;width:max-content}
 svg#wires{position:absolute;left:0;top:0;pointer-events:none;overflow:visible}
+.zoom{display:inline-flex;gap:4px;align-items:center}.zoom button{padding:4px 9px}#zval{min-width:46px;text-align:center;color:#9da7b6;font-size:13px}
+.zoom button.on{border-color:#4f7dd6;color:#cfe0ff}#wrap.noside #side{display:none}
 .lane{width:300px;flex:none;background:#181c22;border:1px solid #303845;border-radius:10px;padding:10px}
 .lane h2{font-size:15px;margin:2px 4px 10px;display:flex;justify-content:space-between;gap:6px}
 .lane h2 small{color:#9da7b6;font-weight:normal}.lane.start-lane{border-color:#4f7dd6}
@@ -185,7 +188,7 @@ svg#wires{position:absolute;left:0;top:0;pointer-events:none;overflow:visible}
 .acts{padding:6px 10px}.act{padding:2px 0;color:#d7dde5;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .act .d{color:#e9bf78;font-size:12px;margin-right:4px}.act.say{color:#cfe7c9}.act.flow{color:#ffcf8a}
 .addrule{width:100%;border-style:dashed;color:#9da7b6}
-#side{width:390px;flex:none;border-left:1px solid #303845;background:#1a1e25;overflow:auto;padding:14px}
+#side{width:clamp(280px,28vw,390px);flex:none;border-left:1px solid #303845;background:#1a1e25;overflow:auto;padding:14px}
 #side h3{margin:4px 0 10px;font-size:15px}.row{display:flex;gap:6px;align-items:center;margin:6px 0;flex-wrap:wrap}
 .row label{min-width:70px;color:#9da7b6}.row input,.row select{flex:1;min-width:80px}.row textarea{flex:1;min-height:54px}
 .actbox{border:1px solid #3a4452;border-radius:7px;padding:8px;margin:8px 0;background:#20262e}
@@ -193,14 +196,16 @@ svg#wires{position:absolute;left:0;top:0;pointer-events:none;overflow:visible}
 .mini{padding:3px 8px;font-size:12px}.msg{white-space:pre-wrap;margin:8px 0;color:#c4d7f5}.err{color:#ffabab}.warn{color:#e9bf78}
 textarea.json{width:100%;min-height:320px;font:12px monospace;background:#101318}
 .muted{color:#9da7b6}.legend{font-size:12px;color:#9da7b6}
-@media(max-width:800px){#wrap{flex-direction:column;height:auto}#side{width:auto;border-left:0;border-top:1px solid #303845}#board{height:65vh}}
+@media(max-width:800px){#wrap{flex-direction:column;height:auto}#side{width:auto;border-left:0;border-top:1px solid #303845}#board{height:65vh}header h1{display:none}}
 </style></head><body>
 <header><h1>Сюжет</h1>
 <select id="pick"></select><button id="newbtn">+ Глава</button>
 <button id="addstage">+ Этап</button><button id="headbtn">Шапка главы</button>
 <button id="save" class="primary">Сохранить и reload ale</button>
+<span class="zoom" title="Масштаб схемы: Ctrl + колесо мыши, Ctrl+0 — по ширине"><button id="zout">−</button><span id="zval">100%</span><button id="zin">+</button><button id="zfit">По ширине</button><button id="z100">1:1</button></span>
+<button id="sidebtn" title="Скрыть или показать правую панель">Панель ▸</button>
 <span id="status" class="muted"></span><span style="flex:1"></span><a href="/">← Сервер</a></header>
-<div id="wrap"><div id="board"><div id="lanes"></div><svg id="wires"></svg></div>
+<div id="wrap"><div id="board"><div id="sizer"><div id="canvas"><div id="lanes"></div><svg id="wires"></svg></div></div></div>
 <aside id="side"><p class="muted">Выбери правило на схеме или добавь новое.</p>
 <p class="legend">Стрелки: <span style="color:#ffcf8a">оранжевая</span> — переход в этап, <span style="color:#8fd3ff">голубая</span> — волна → «волна перебита», <span style="color:#c7a6ff">сиреневая</span> — счётчик.</p></aside></div>
 <script>
@@ -251,13 +256,42 @@ function render(){
     add.onclick=()=>{st.rules=st.rules||[];st.rules.push({when:{type:"start"},do:[]});mark();selectRule(si,st.rules.length-1);};
     lane.appendChild(add);L.appendChild(lane);
   });
-  requestAnimationFrame(wires);
+  requestAnimationFrame(layout);
 }
+// ---- масштаб: fit = подгонять по ширине окна, иначе ручной zoom
+let zoom=1,fit=localStorage.getItem("storyFit")!=="0";
+{const z=parseFloat(localStorage.getItem("storyZoom"));if(z>0)zoom=z;}
+function layout(){
+  const L=$("lanes"),b=$("board"),w=L.offsetWidth,h=L.offsetHeight;
+  if(fit)zoom=Math.min(1,Math.max(0.3,(b.clientWidth-2)/w));
+  $("canvas").style.transform="scale("+zoom+")";
+  $("sizer").style.width=Math.ceil(w*zoom)+"px";$("sizer").style.height=Math.ceil(h*zoom)+"px";
+  $("zval").textContent=Math.round(zoom*100)+"%";$("zfit").classList.toggle("on",fit);
+  document.documentElement.style.setProperty("--head",document.querySelector("header").offsetHeight+"px");
+  wires();
+}
+function setZoom(z,keepFit){
+  const b=$("board"),old=zoom,cx=b.scrollLeft+b.clientWidth/2,cy=b.scrollTop+b.clientHeight/2;
+  fit=!!keepFit;if(!fit)zoom=Math.min(2,Math.max(0.3,Math.round(z*100)/100));
+  localStorage.setItem("storyFit",fit?"1":"0");localStorage.setItem("storyZoom",zoom);
+  if(D)layout();
+  b.scrollLeft=cx*zoom/old-b.clientWidth/2;b.scrollTop=cy*zoom/old-b.clientHeight/2;
+}
+$("zin").onclick=()=>setZoom(zoom+0.1);$("zout").onclick=()=>setZoom(zoom-0.1);
+$("zfit").onclick=()=>setZoom(zoom,true);$("z100").onclick=()=>setZoom(1);
+$("board").addEventListener("wheel",e=>{if(!e.ctrlKey)return;e.preventDefault();setZoom(zoom*(e.deltaY<0?1.1:1/1.1));},{passive:false});
+document.addEventListener("keydown",e=>{if(!(e.ctrlKey||e.metaKey)||/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName))return;
+  if(e.key==="="||e.key==="+"){e.preventDefault();setZoom(zoom+0.1);}else if(e.key==="-"){e.preventDefault();setZoom(zoom-0.1);}else if(e.key==="0"){e.preventDefault();setZoom(zoom,true);}});
+$("sidebtn").onclick=()=>{const w=$("wrap");w.classList.toggle("noside");const off=w.classList.contains("noside");
+  $("sidebtn").textContent=off?"◂ Панель":"Панель ▸";localStorage.setItem("storySide",off?"0":"1");};
+if(localStorage.getItem("storySide")==="0"){$("wrap").classList.add("noside");$("sidebtn").textContent="◂ Панель";}
+function openSide(){const w=$("wrap");if(w.classList.contains("noside")){w.classList.remove("noside");$("sidebtn").textContent="Панель ▸";}localStorage.setItem("storySide","1");return $("side");}
+new ResizeObserver(()=>D&&layout()).observe($("board"));
 function wires(){
   const svg=$("wires"),board=$("lanes"),br=board.getBoundingClientRect();
-  svg.setAttribute("width",board.scrollWidth);svg.setAttribute("height",board.scrollHeight);
+  svg.setAttribute("width",board.offsetWidth);svg.setAttribute("height",board.offsetHeight);
   let html="<defs>"+["#ffcf8a","#8fd3ff","#c7a6ff"].map((c,i)=>"<marker id='m"+i+"' viewBox='0 0 10 10' refX='9' refY='5' markerWidth='7' markerHeight='7' orient='auto'><path d='M0,0L10,5L0,10z' fill='"+c+"'/></marker>").join("")+"</defs>";
-  const box=el=>{const r=el.getBoundingClientRect();return {x:r.left-br.left,y:r.top-br.top,w:r.width,h:r.height};};
+  const box=el=>{const r=el.getBoundingClientRect();return {x:(r.left-br.left)/zoom,y:(r.top-br.top)/zoom,w:r.width/zoom,h:r.height/zoom};};
   const line=(a,b,color,m)=>{const x1=a.x+a.w,y1=a.y+18,x2=b.x,y2=b.y+16;const back=x2<x1;
     const dx=Math.max(40,Math.abs(x2-x1)/2);const p=back?`M${a.x},${y1} C${a.x-60},${y1} ${b.x+b.w+60},${y2} ${b.x+b.w},${y2}`:`M${x1},${y1} C${x1+dx},${y1} ${x2-dx},${y2} ${x2},${y2}`;
     html+=`<path d='${p}' fill='none' stroke='${color}' stroke-width='2' opacity='.85' marker-end='url(#m${m})'/>`;};
@@ -274,7 +308,6 @@ function wires(){
   }));
   svg.innerHTML=html;
 }
-window.addEventListener("resize",()=>D&&wires());
 // ---- поля формы
 function opts(list,v,empty){return (empty?"<option value=''>—</option>":"")+list.map(x=>"<option"+(x===v?" selected":"")+">"+esc(x)+"</option>").join("")+(v&&!list.includes(v)?"<option selected>"+esc(v)+"</option>":"");}
 function field(obj,[key,kind,label],onchange){
@@ -302,7 +335,7 @@ function field(obj,[key,kind,label],onchange){
   inp.addEventListener(kind==="bool"||inp.tagName==="SELECT"?"change":"input",set);return row;}
 // ---- правая панель
 function selectRule(si,ri){sel={s:si,r:ri};const st=D.stages[si],r=st.rules[ri];render();
-  const S=$("side");S.innerHTML="<h3>Этап «"+esc(st.title||st.id)+"», правило "+(ri+1)+"</h3>";
+  const S=openSide();S.innerHTML="<h3>Этап «"+esc(st.title||st.id)+"», правило "+(ri+1)+"</h3>";
   const upd=(full)=>{mark();if(full)selectRule(si,ri);else render();};
   const w=r.when=r.when||{type:"start"};
   const wr=document.createElement("div");wr.className="row";wr.innerHTML="<label>Когда</label><select>"+Object.entries(WHEN).map(([k,t])=>"<option value='"+k+"'"+(k===w.type?" selected":"")+">"+t+"</option>").join("")+"</select>";
@@ -327,7 +360,7 @@ function selectRule(si,ri){sel={s:si,r:ri};const st=D.stages[si],r=st.rules[ri];
   md.onclick=()=>{if(ri<st.rules.length-1){[st.rules[ri+1],st.rules[ri]]=[st.rules[ri],st.rules[ri+1]];mark();selectRule(si,ri+1);}};
   dr.onclick=()=>{if(confirm("Удалить правило?")){st.rules.splice(ri,1);sel=null;mark();render();$("side").innerHTML="";}};
   S.appendChild(row);}
-function selectStage(si){sel=null;const st=D.stages[si];render();const S=$("side");S.innerHTML="<h3>Этап</h3>";
+function selectStage(si){sel=null;const st=D.stages[si];render();const S=openSide();S.innerHTML="<h3>Этап</h3>";
   const upd=()=>{mark();render();};
   const idRow=field(st,["id","text","id"],()=>{});const inp=idRow.querySelector("input");
   inp.onchange=()=>{const old=st.id,nv=inp.value.trim();if(!/^[A-Za-z0-9_]+$/.test(nv)||D.stages.some(s=>s!==st&&s.id===nv)){alert("id: латиница, цифры, _; не повторяться");inp.value=old;return;}
@@ -341,7 +374,7 @@ function selectStage(si){sel=null;const st=D.stages[si];render();const S=$("side
   r.onclick=()=>{if(si<D.stages.length-1){[D.stages[si+1],D.stages[si]]=[D.stages[si],D.stages[si+1]];mark();selectStage(si+1);}};
   del.onclick=()=>{if(D.stages.length>1&&confirm("Удалить этап «"+st.id+"» со всеми правилами?")){D.stages.splice(si,1);mark();render();$("side").innerHTML="";}};
   S.appendChild(row);}
-function headEditor(){sel=null;render();const S=$("side");const head={...D};delete head.stages;
+function headEditor(){sel=null;render();const S=openSide();const head={...D};delete head.stages;
   S.innerHTML="<h3>Шапка главы</h3><p class='muted'>Точки, враги (enemies), союзники, награда, сцены. Этапы правятся на схеме.</p><textarea class='json'></textarea><div class='row'><button class='primary'>Применить</button></div><div class='msg'></div>";
   const ta=S.querySelector("textarea");ta.value=JSON.stringify(head,null,2);
   S.querySelector("button").onclick=()=>{try{const h=JSON.parse(ta.value);if(h.id!==D.id)throw Error("id менять нельзя");D={...h,stages:D.stages};mark();render();S.querySelector(".msg").textContent="Применено. Не забудь сохранить.";}
@@ -352,7 +385,7 @@ async function loadList(select){const d=await api("/api/stories");$("pick").inne
 async function open(id){if(dirty&&!confirm("Есть несохранённые изменения. Открыть другую главу?")){$("pick").value=cur;return;}
   const d=await api("/api/story?id="+encodeURIComponent(id));D=d.story;refs=d.refs;cur=id;dirty=false;sel=null;$("side").innerHTML="";render();
   status(d.warnings.length?("Предупреждений: "+d.warnings.length):"Глава загружена",d.warnings.length?"warn":"muted");if(d.warnings.length)showMsgs([],d.warnings);}
-function showMsgs(err,warn){const S=$("side");const m=document.createElement("div");m.className="msg";
+function showMsgs(err,warn){const S=openSide();const m=document.createElement("div");m.className="msg";
   m.innerHTML=err.map(e=>"<div class='err'>✖ "+esc(e)+"</div>").join("")+warn.map(e=>"<div class='warn'>⚠ "+esc(e)+"</div>").join("");S.prepend(m);}
 $("pick").onchange=e=>open(e.target.value);
 $("save").onclick=async()=>{if(!D)return;try{status("Сохраняю…");const d=await api("/api/story",{id:cur,story:D});dirty=false;
