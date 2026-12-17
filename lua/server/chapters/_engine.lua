@@ -142,11 +142,35 @@ function Ch.NpcFaction(run, f)
     return f
 end
 
-function Ch.DefFor(player, map)
-    local team = Ch.TeamOf(player)
+-- Пройдена ли глава: задание главы сдано
+function Ch.Done(player, d)
+    return d.quest and player:GetQuestRewardStatus(d.quest) or false
+end
+
+-- Главы стороны по порядку: order, затем level, затем id
+function Ch.Ordered(team)
+    local list = {}
     for _, d in pairs(Ch.defs) do
-        if (not map or d.map == map) and d.team == team and not d.disabled then return d end
+        if (not team or d.team == team) and not d.disabled then list[#list + 1] = d end
     end
+    table.sort(list, function(a, b)
+        local ka, kb = a.order or a.level or 0, b.order or b.level or 0
+        if ka ~= kb then return ka < kb end
+        return a.id < b.id
+    end)
+    return list
+end
+
+-- Глава для игрока: первая непройденная по порядку; все пройдены — последняя (переиграть)
+function Ch.DefFor(player, map)
+    local last
+    for _, d in ipairs(Ch.Ordered(Ch.TeamOf(player))) do
+        if not map or d.map == map then
+            if not Ch.Done(player, d) then return d end
+            last = d
+        end
+    end
+    return last
 end
 
 -- Где появляется группа: точка arrive, иначе якорь сцены главы, иначе точка start, иначе nil
@@ -930,6 +954,9 @@ RegisterPlayerEvent(35, OnRepop)
 local HELP = [==[
 .chapter list                  главы и их точки
 .chapter as horde|alliance|off тест за другую фракцию: свои NPC не нападают (go/test включают сами)
+.chapter progress [horde|alliance] цепочка глав: что пройдено и куда ведёт портал (на выбранного игрока или на себя)
+.chapter reset <глава>         сделать главу снова не пройденной
+.chapter complete <глава>      засчитать главу, чтобы открылась следующая
 .chapter leave                 назад в Шаттрат к А'далу (с любой карты)
 .chapter quest [глава]         задание главы в журнал без проверки расы (для теста за другую фракцию)
 .chapter edit <id>             выбрать главу для расстановки точек
@@ -989,7 +1016,7 @@ local function OnCommand(_, p, command)
             local cd = Ch.defs[id]
             local cpts, set = Ch.LoadPoints(id), 0
             for _, n in ipairs(cd.points or {}) do if cpts[n] then set = set + 1 end end
-            out({ "chl", id, cd.title or id, cd.team, cd.level or 0, set, #(cd.points or {}), cd.map or "" })
+            out({ "chl", id, cd.title or id, cd.team, cd.level or 0, set, #(cd.points or {}), cd.map or "", Ch.Done(p, cd) and 1 or 0 })
         end
         out({ "chlend", #ids })
         local d = Ch.defs[words[3] or ""] or cur
@@ -1206,6 +1233,38 @@ local function OnCommand(_, p, command)
         Msg(p, set and ("Тест за " .. (set == "horde" and "Орду" or "Альянс") .. ": свои NPC не нападают, враги главы — да. Вернуть: .chapter as off")
             or "Ты снова за свою фракцию.")
         if run then Msg(p, "Глава уже идёт: .chapter restart, чтобы её NPC тоже сменили сторону") end
+    elseif sub == "reset" or sub == "complete" or sub == "progress" then
+        -- прогресс глав: на выбранного игрока, иначе на себя
+        local sel = p:GetSelection()
+        local t = (sel and sel:ToPlayer()) or p
+        if sub == "progress" then
+            local w = (words[3] or ""):lower()
+            local team = (w == "horde" or w == "орда") and "horde" or ((w == "alliance" or w == "альянс") and "alliance") or Ch.TeamOf(t)
+            local nextDef = Ch.DefFor(t)
+            Msg(p, t:GetName() .. ", цепочка " .. (team == "horde" and "Орды" or "Альянса") .. ":")
+            for i, d in ipairs(Ch.Ordered(team)) do
+                Msg(p, i .. ". " .. d.id .. " «" .. (d.title or d.id) .. "» — " .. (Ch.Done(t, d) and "пройдена" or "не пройдена") ..
+                    (nextDef == d and "  ← портал А'дала ведёт сюда" or ""))
+            end
+            return false
+        end
+        local d = Ch.defs[words[3] or ""]
+        if not d and run then d = run.def end
+        if not (d and d.quest) then Msg(p, "Пример: .chapter " .. sub .. " ch1_horde  (список: .chapter progress)") return false end
+        local q = d.quest
+        if sub == "reset" then
+            t:RemoveQuest(q) -- снимает и из журнала, и из сданных
+            Msg(p, t:GetName() .. ": глава " .. d.id .. " снова не пройдена")
+        else
+            if not t:GetQuestRewardStatus(q) then
+                if t:GetQuestStatus(q) == 0 then t:AddQuest(q) end
+                t:CompleteQuest(q)
+                t:RewardQuest(q)
+            end
+            Msg(p, t:GetName() .. ": глава " .. d.id .. (t:GetQuestRewardStatus(q) and " засчитана" or " не засчитана (журнал полон?)"))
+        end
+        local nd = Ch.DefFor(t)
+        Msg(p, "Портал А'дала теперь ведёт в: " .. (nd and nd.id or "—"))
     elseif sub == "quest" then
         -- задание главы в журнал без проверки расы (у задания Альянса расы только Альянса — орку его не дают)
         local d = run and run.def or Pick(words[3])

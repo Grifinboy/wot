@@ -656,12 +656,25 @@ for i, team in ipairs({ "horde", "alliance" }) do
         RefreshChap()
     end, TEAM_TITLE[team], "Главы этой фракции.")
 end
-local chapList = List(0, -28, C1, 17, function(c) Load(c.id) end, function(c)
+local chapList = List(0, -28, C1, 16, function(c) Load(c.id) end, function(c)
     local ok = c.total and c.total > 0 and c.set == c.total
     local cnt = c.total and (" |cff" .. (ok and "88ff88" or "ff6060") .. c.set .. "/" .. c.total .. "|r") or ""
-    return (c.level and c.level > 0 and ("|cff999999" .. c.level .. "|r  ") or "") .. c.title .. cnt, c.id == chap.id,
-        ok and "INV_Misc_Book_09" or "INV_Misc_Book_08"
+    return (c.level and c.level > 0 and ("|cff999999" .. c.level .. "|r  ") or "") .. c.title .. cnt .. (c.done and " |cff88ff88пройдена|r" or ""),
+        c.id == chap.id, c.done and "Achievement_Quests_Completed_08" or (ok and "INV_Misc_Book_09" or "INV_Misc_Book_08")
 end)
+-- прогресс цепочки: на выбранного игрока, иначе на себя
+Btn("Засчитать", T2, 0, -364, function()
+    if not chap.id then return end
+    Confirm("Засчитать главу " .. chap.id .. "?\nОткроется следующая глава цепочки.\n(.chapter complete " .. chap.id .. ")", function()
+        Chapter("complete " .. chap.id); AfterChange()
+    end)
+end, "Засчитать главу", "Задание главы сдаётся, портал А'дала ведёт в следующую главу (.chapter complete). На выбранного игрока или на тебя.")
+Btn("Сбросить", T2, T2 + 4, -364, function()
+    if not chap.id then return end
+    Confirm("Сделать главу " .. chap.id .. " снова не пройденной?\n(.chapter reset " .. chap.id .. ")", function()
+        Chapter("reset " .. chap.id); AfterChange()
+    end)
+end, "Сбросить главу", "Только эта глава снова не пройдена, остальные не трогаются (.chapter reset).")
 Btn("К началу главы", C1, 0, -392, function()
     if not chap.id then return end
     Chapter("go " .. chap.id)
@@ -1486,7 +1499,7 @@ local function OnScn(line)
         RefreshRoute()
     elseif kind == "chl" then
         table.insert(chap.listPending, { id = p[2], title = p[3], team = p[4], level = tonumber(p[5]),
-            set = tonumber(p[6]), total = tonumber(p[7]), map = p[8] })
+            set = tonumber(p[6]), total = tonumber(p[7]), map = p[8], done = p[9] == "1" })
     elseif kind == "chlend" then
         chap.waiting = false
         chap.list, chap.listPending = chap.listPending, {}
