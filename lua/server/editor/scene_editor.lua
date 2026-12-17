@@ -762,18 +762,24 @@ local function OnCommand(_, player, command)
 
     local sub = (words[2] or "help"):lower()
     local args = { select(3, unpack(words)) }
-    local fn = Cmd[sub]
+    local ext = Chronicles.SceneCmd or {} -- команды из других файлов (editor/scene_look.lua и т. п.)
+    local fn = Cmd[sub] or ext[sub]
     if not fn then Msg(player, "Нет такой команды. .scene help") return false end
 
     local guidLow = player:GetGUIDLow()
     local st = edit[guidLow]
-    if NEEDS_SCENE[sub] and not st then Msg(player, "Сначала .scene new <id> или .scene edit <id>") return false end
+    if (NEEDS_SCENE[sub] or (Chronicles.SceneCmdNeeds or {})[sub]) and not st then Msg(player, "Сначала .scene new <id> или .scene edit <id>") return false end
     if st and st.data.map ~= player:GetMapId() and not ({ new = 1, edit = 1, stop = 1, dump = 1, ls = 1, ["goto"] = 1, remove = 1, play = 1, moveto = 1, copy = 1, telelist = 1, where = 1, saytest = 1, say = 1, clear = 1, bubble = 1 })[sub] then
         Msg(player, "Сцена на карте " .. st.data.map .. ", а ты на " .. player:GetMapId() .. ".") return false
     end
     fn(player, st, args, guidLow)
     return false
 end
+
+-- Для команд из других файлов редактора (Chronicles.SceneCmd[имя] = function(p, st, args, guidLow))
+Chronicles = Chronicles or {}
+Chronicles.SceneEdit = { edit = edit, Msg = Msg, Pos = Pos, Unit = Unit, Respawn = Respawn, AddNpc = AddNpc,
+    SelNpc = SelNpc, Describe = Describe, Dump = function(p, st) Cmd.dump(p, st) end }
 
 -- Ошибка в команде не должна превращаться в «команда не существует» от ядра: показать её GM
 RegisterPlayerEvent(EV_COMMAND, function(e, player, command, ...)

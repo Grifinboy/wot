@@ -6,3 +6,4 @@
 ## SavedVariables: ChroniclesEditorDB
 ChroniclesEditor.lua
 Armory.lua
+NpcWizard.lua

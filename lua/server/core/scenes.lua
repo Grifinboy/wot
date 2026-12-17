@@ -12,7 +12,9 @@
           equip = { 1234, 0, 0 }, auras = { 12345 },            -- оружие (правая, левая, дальний бой), ауры
           act = "patrol", path = { {x=..,y=..,z=..}, ... },     -- поведение (ниже), путь патруля/ходьбы
           run = true, radius = 8, target = "grosh",             -- бегом; радиус блуждания; кого атаковать (метка)
-          faction = 14, react = "aggressive" },                 -- сторона и реакция (по умолчанию 35 и пассивный)
+          faction = 14, react = "aggressive",                   -- сторона и реакция (по умолчанию 35 и пассивный)
+          look = { race = 2, gender = 0, skin = 0, face = 0, hair = 0, hairColor = 0, beard = 0,
+                   items = { 0, .. 11 предметов одежды } } },  -- вид персонажа (core/outfits.lua)
       },
       objects = {
         { entry = 180000, x = .., y = .., z = .., o = .. },
@@ -114,6 +116,13 @@ local function writeEntity(lines, e, isNpc)
         if e.target then table.insert(parts, "target = " .. string.format("%q", e.target)) end
         if e.faction then table.insert(parts, "faction = " .. e.faction) end
         if e.react then table.insert(parts, "react = " .. string.format("%q", e.react)) end
+        if e.look and e.look.race then
+            local L = e.look
+            local items = {}
+            for k = 1, 11 do items[k] = tostring(tonumber(L.items and L.items[k]) or 0) end
+            table.insert(parts, string.format("look = { race = %d, gender = %d, skin = %d, face = %d, hair = %d, hairColor = %d, beard = %d, items = { %s } }",
+                L.race, L.gender or 0, L.skin or 0, L.face or 0, L.hair or 0, L.hairColor or 0, L.beard or 0, table.concat(items, ", ")))
+        end
     end
     table.insert(lines, "    { " .. table.concat(parts, ", ") .. " },")
 end
@@ -338,6 +347,7 @@ function Scenes.ApplyNpc(c, e, phase, soul)
     c:SetFaction(FACTION_FRIENDLY)
     c:SetNPCFlags(0)                      -- без меню наставника/торговца
     if e.display then c:SetDisplayId(e.display) end
+    if e.look and Chronicles.Outfits then Chronicles.Outfits.Apply(c, e.look) end -- вид персонажа: раса, лицо, одежда
     if e.scale then c:SetScale(e.scale) end
     c:EmoteState(e.emote or 0)
     if phase then c:SetPhaseMask(phase, true) end
