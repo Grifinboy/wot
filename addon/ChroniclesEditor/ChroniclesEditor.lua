@@ -885,7 +885,7 @@ local function Describe(r, long)
 end
 local ACT_ICON = { stand = "Ability_Warrior_DefensiveStance", wander = "Ability_Tracking", patrol = "Ability_Rogue_Sprint",
     walk = "Spell_Nature_Swiftness", follow = "Ability_Hunter_BeastCall", attack = "Ability_Warrior_Charge" }
-local elemList = List(0, -92, LC, 15, function(r) Do("pick " .. r.kind .. " " .. r.i) end, function(r)
+local elemList = List(0, -92, LC, 14, function(r) Do("pick " .. r.kind .. " " .. r.i) end, function(r)
     local icon = r.kind == "obj" and "INV_Misc_Bag_10" or ACT_ICON[r.act or "stand"] or ACT_ICON.stand
     return Describe(r), r.kind == state.selKind and r.i == state.selI, icon
 end)
@@ -902,11 +902,15 @@ end
 eFilter:SetScript("OnTextChanged", function() elemList:Set(Filtered()) end)
 
 local ringPop
-Btn("+ NPC", B3, 0, -392, function() Pick("npc", function(id) Do("npc " .. id) end) end,
+Btn("+ NPC", B3, 0, -372, function() Pick("npc", function(id) Do("npc " .. id) end) end,
     "Добавить NPC", "Выбрать в «Армори» и поставить на твоё место (.scene npc entry). Метку — во вкладке «Вид».")
-Btn("+ Объ.", B3, B3 + 3, -392, function() Pick("object", function(id) Do("obj " .. id) end) end,
+Btn("+ Объ.", B3, B3 + 3, -372, function() Pick("object", function(id) Do("obj " .. id) end) end,
     "Добавить объект", "Выбрать в «Армори» и поставить на твоё место (.scene obj entry).")
-Btn("Круг…", B3, (B3 + 3) * 2, -392, function() ringPop:Show() end, "Круг из NPC", "Несколько одинаковых NPC кругом вокруг тебя.")
+Btn("Круг…", B3, (B3 + 3) * 2, -372, function() ringPop:Show() end, "Круг из NPC", "Несколько одинаковых NPC кругом вокруг тебя.")
+Btn("Создать NPC…", LC, 0, -398, function()
+    if ChroniclesNpcWizard_Open then ChroniclesNpcWizard_Open()
+    else DEFAULT_CHAT_FRAME:AddMessage("|cff88ff88[Билдер]|r Мастер NPC ещё не установлен: обнови аддон.") end
+end, "Мастер NPC", "Новый NPC по шагам: фракция, раса, пол, внешность, одежда.")
 
 ------------------------------------------------------------------------
 -- Колонка 2: 3D-модель
