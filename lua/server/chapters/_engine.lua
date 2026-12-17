@@ -120,12 +120,26 @@ function Ch.TeamOf(player)
     return Ch.testTeam[player:GetGUIDLow()] or ((player:GetTeam() == TEAM_HORDE) and "horde" or "alliance")
 end
 
+-- Почему одной смены стороны мало: к NPC Штормграда (11) и Оргриммара (29) отношение считается
+-- по репутации персонажа, а у орка Штормград — «Ненависть» (имя красное, нет диалога и заданий).
+-- Поэтому в тесте: 1) персонажу ставится флаг «не учитывать репутацию» (UNIT_FLAG2_IGNORE_REPUTATION);
+-- 2) NPC главы получают стороны без репутации (см. TEST_FACTION), так имена и в клиенте не красные.
+local UNIT_FIELD_FLAGS_2, FLAG2_IGNORE_REP = 0x6 + 0x36, 0x4
+local TEST_FACTION = { [11] = 1, [12] = 1, [84] = 1, [29] = 2, [85] = 2, [83] = 2 } -- столица → «игрок-человек»/«игрок-орк»
+
 function Ch.SetTestTeam(player, team)
     local real = (player:GetTeam() == TEAM_HORDE) and "horde" or "alliance"
     if team == real then team = nil end
     Ch.testTeam[player:GetGUIDLow()] = team
     player:SetFaction(team and TEAM_FACTION[team] or (RACE_FACTION[player:GetRace()] or TEAM_FACTION[real]))
+    if team then player:SetFlag(UNIT_FIELD_FLAGS_2, FLAG2_IGNORE_REP) else player:RemoveFlag(UNIT_FIELD_FLAGS_2, FLAG2_IGNORE_REP) end
     return team
+end
+
+-- Сторона NPC в главе: если главу запустил GM в тесте за другую фракцию — без репутации
+function Ch.NpcFaction(run, f)
+    if run and run.testSwap and f then return TEST_FACTION[f] or f end
+    return f
 end
 
 function Ch.DefFor(player, map)
@@ -354,6 +368,7 @@ function Run:Spawn(entry, where, opts)
         if c then
             if opts.passive then c:SetReactState(REACT_PASSIVE); c:SetFaction(35) end
             if opts.faction then c:SetFaction(opts.faction) end
+            if self.testSwap then c:SetFaction(Ch.NpcFaction(self, c:GetFaction())) end
             if opts.tag then self:Tag(opts.tag, c) end
             table.insert(self.spawned, c:GetGUID())
             out[#out + 1] = c
@@ -416,8 +431,12 @@ end
 function Run:SetupNpc(c, e)
     if e and e.tag then self:Tag(e.tag, c) end
     local role = e and e.tag and (self.def.allies or {})[e.tag]
-    if not role then return end
+    if not role then
+        if self.testSwap then c:SetFaction(Ch.NpcFaction(self, c:GetFaction())) end
+        return
+    end
     if role.faction then c:SetFaction(role.faction) end
+    if self.testSwap then c:SetFaction(Ch.NpcFaction(self, c:GetFaction())) end
     if role.npcflag then c:SetNPCFlags(role.npcflag) end
     if role.fight then
         self.allies[c:GetGUIDLow()] = c:GetGUID()
@@ -693,6 +712,7 @@ function Ch.Start(player, def)
         allies = {}, protected = {}, mortal = {}, tags = {}, spawned = {}, sceneGuids = {},
     }, Run)
     Ch.runs[key] = run
+    run.testSwap = Ch.testTeam[player:GetGUIDLow()] ~= nil -- GM тестирует чужую фракцию
     run.checkpoint = run.points.cp_start or Ch.StartPos(def)
 
     -- Таймер на якоре: выполняется в потоке карты
@@ -888,6 +908,7 @@ RegisterPlayerEvent(28, function(_, player)
     for _, d in pairs(Ch.defs) do if d.map == player:GetMapId() then onChapterMap = true end end
     if onChapterMap then
         player:SetFaction(TEAM_FACTION[team])
+        player:SetFlag(UNIT_FIELD_FLAGS_2, FLAG2_IGNORE_REP)
     else
         Ch.SetTestTeam(player, nil)
         player:SendBroadcastMessage("|cff88ff88[Глава]|r Тест за другую фракцию выключен: ты вне глав, снова за свою.")
@@ -903,6 +924,7 @@ RegisterPlayerEvent(35, OnRepop)
 local HELP = [==[
 .chapter list                  главы и их точки
 .chapter as horde|alliance|off тест за другую фракцию: свои NPC не нападают (go/test включают сами)
+.chapter quest [глава]         задание главы в журнал без проверки расы (для теста за другую фракцию)
 .chapter edit <id>             выбрать главу для расстановки точек
 .chapter point <имя> [радиус]  точка на твоём месте (перезаписывает)
 .chapter delpoint <имя>        удалить точку
@@ -1171,6 +1193,14 @@ local function OnCommand(_, p, command)
         local set = Ch.SetTestTeam(p, team)
         Msg(p, set and ("Тест за " .. (set == "horde" and "Орду" or "Альянс") .. ": свои NPC не нападают, враги главы — да. Вернуть: .chapter as off")
             or "Ты снова за свою фракцию.")
+        if run then Msg(p, "Глава уже идёт: .chapter restart, чтобы её NPC тоже сменили сторону") end
+    elseif sub == "quest" then
+        -- задание главы в журнал без проверки расы (у задания Альянса расы только Альянса — орку его не дают)
+        local d = run and run.def or Pick(words[3])
+        if not (d and d.quest) then Msg(p, "У главы нет задания. .chapter quest <глава>") return false end
+        if p:HasQuest(d.quest) then Msg(p, "Задание " .. d.quest .. " уже в журнале") return false end
+        p:AddQuest(d.quest)
+        Msg(p, p:HasQuest(d.quest) and ("Задание главы " .. d.quest .. " в журнале") or ("Не вышло: журнал полон или задание уже сдано (.quest remove " .. d.quest .. ")"))
     elseif sub == "status" then
         if not run then Msg(p, "Глава не идёт") return false end
         local g = 0; for _ in pairs(run.groups) do g = g + 1 end
