@@ -345,7 +345,9 @@ end
 -- Применить внешний вид и поведение NPC сцены (без SQL: всё на лету)
 function Scenes.ApplyNpc(c, e, phase, soul)
     c:SetFaction(FACTION_FRIENDLY)
-    c:SetNPCFlags(0)                      -- без меню наставника/торговца
+    -- без меню наставника/торговца; задания — если NPC выдаёт или принимает их (editor/quest_editor.lua)
+    local qe = Chronicles.QuestEditor
+    c:SetNPCFlags((qe and qe.IsGiver(c:GetEntry())) and 2 or 0)
     if e.display then c:SetDisplayId(e.display) end
     if e.look and Chronicles.Outfits then Chronicles.Outfits.Apply(c, e.look) end -- вид персонажа: раса, лицо, одежда
     if e.scale then c:SetScale(e.scale) end

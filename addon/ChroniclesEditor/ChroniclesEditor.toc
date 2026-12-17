@@ -7,3 +7,4 @@
 ChroniclesEditor.lua
 Armory.lua
 NpcWizard.lua
+QuestWizard.lua
