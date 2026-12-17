@@ -1396,7 +1396,7 @@ local function Block(x, y, w, h, titleText)
 end
 local BW = math.floor((CW - 12) / 2)
 local B2 = math.floor((BW - 30) / 2)
-Block(0, 0, CW, 110, "Игрок (выбранный в цель или ты сам)")
+Block(0, 0, CW, 140, "Игрок (выбранный в цель или ты сам)")
 Btn("Пройти главы заново", B2, 12, -34, function()
     Confirm("Сбросить главы? Пролог останется пройденным.\n(.progress chapters)", function() Send(".progress chapters"); Later(3, ChapterDump) end)
 end, "Пройти главы заново", "Команда: .progress chapters. С подтверждением.")
@@ -1405,14 +1405,19 @@ Btn("Сбросить всё (с пролога)", B2, 12 + B2 + 6, -34, functio
 end, "Сбросить всё", "Команда: .progress all. С подтверждением.")
 Btn("Пролог за Орду", B2, 12, -64, function() Send(".prologue horde") end, "Пролог за Орду", "Команда: .prologue horde")
 Btn("Пролог за Альянс", B2, 12 + B2 + 6, -64, function() Send(".prologue alliance") end, "Пролог за Альянс", "Команда: .prologue alliance")
+local B3w = math.floor((CW - 36) / 3)
+Btn("Тест за Орду", B3w, 12, -94, function() Send(".chapter as horde") end, "Тест за Орду",
+    "Ты на стороне Орды до выхода из игры: NPC Орды не нападают, враги главы — да (.chapter as horde). «К началу главы» включает это само.")
+Btn("Тест за Альянс", B3w, 12 + B3w + 6, -94, function() Send(".chapter as alliance") end, "Тест за Альянс", "(.chapter as alliance)")
+Btn("Своя фракция", B3w, 12 + (B3w + 6) * 2, -94, function() Send(".chapter as off") end, "Своя фракция", "Вернуть свою сторону (.chapter as off). Выход из игры тоже возвращает.")
 
-Block(0, -122, BW, 150, "Сервер")
+Block(0, -152, BW, 150, "Сервер")
 Btn("Проверить сервер", BW - 24, 12, -34, function() Send(".chron") end, "Проверить сервер", "Какая версия кода загружена, работают ли главы (.chron).")
 Btn("Перечитать сюжеты", BW - 24, 12, -60, function() Send(".story reload"); Later(1.5, ChapterDump) end,
     "Перечитать сюжеты", "Заново прочитать файлы .story без reload ale (.story reload).")
 Label("|cff999999Команды «не существует»? На сервере: cd ~/wot && git pull, в консоли worldserver: reload ale.|r", 12, -92, nil, BW - 24)
 
-Block(BW + 12, -122, BW, 150, "Окно")
+Block(BW + 12, -152, BW, 150, "Окно")
 Btn("Сбросить положение", BW - 24, 12, -34, function()
     f:ClearAllPoints(); f:SetPoint("CENTER", UIParent, "CENTER", 0, 0); SetScale(1)
     if DB then DB.pos = nil end

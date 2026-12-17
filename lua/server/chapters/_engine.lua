@@ -106,8 +106,29 @@ function Ch.Register(def)
 end
 
 -- Глава для игрока: по фракции, среди глав этой карты
+------------------------------------------------------------------------
+-- Тест за другую фракцию (только GM): .chapter as horde|alliance|off
+-- Персонажу на время ставится сторона игрока нужной фракции: свои NPC не нападают, враги главы бьют.
+-- Сторона держится до выхода из игры; после переноса на другую карту ставится заново.
+------------------------------------------------------------------------
+Ch.testTeam = Ch.testTeam or {} -- [guidLow] = "horde" | "alliance"
+local TEAM_FACTION = { horde = 2, alliance = 1 } -- шаблоны сторон игрока-орка и игрока-человека
+local RACE_FACTION = { [1] = 1, [2] = 2, [3] = 3, [4] = 4, [5] = 5, [6] = 6, [7] = 115, [8] = 116, [10] = 1610, [11] = 1629 }
+
+function Ch.TeamOf(player)
+    return Ch.testTeam[player:GetGUIDLow()] or ((player:GetTeam() == TEAM_HORDE) and "horde" or "alliance")
+end
+
+function Ch.SetTestTeam(player, team)
+    local real = (player:GetTeam() == TEAM_HORDE) and "horde" or "alliance"
+    if team == real then team = nil end
+    Ch.testTeam[player:GetGUIDLow()] = team
+    player:SetFaction(team and TEAM_FACTION[team] or (RACE_FACTION[player:GetRace()] or TEAM_FACTION[real]))
+    return team
+end
+
 function Ch.DefFor(player, map)
-    local team = (player:GetTeam() == TEAM_HORDE) and "horde" or "alliance"
+    local team = Ch.TeamOf(player)
     for _, d in pairs(Ch.defs) do
         if (not map or d.map == map) and d.team == team and not d.disabled then return d end
     end
@@ -838,6 +859,12 @@ end
 function Ch.RegisterDamageGuard(entry) RegisterCreatureEvent(entry, 9, OnDamage) end
 
 RegisterPlayerEvent(28, OnArrive)
+-- тест за другую фракцию: сторона заново после переноса на другую карту; при выходе — забыть
+RegisterPlayerEvent(28, function(_, player)
+    local team = player and Ch.testTeam[player:GetGUIDLow()]
+    if team then player:SetFaction(TEAM_FACTION[team]) end
+end)
+RegisterPlayerEvent(4, function(_, player) if player then Ch.testTeam[player:GetGUIDLow()] = nil end end)
 RegisterPlayerEvent(8, OnDeath)
 RegisterPlayerEvent(35, OnRepop)
 
@@ -846,6 +873,7 @@ RegisterPlayerEvent(35, OnRepop)
 ------------------------------------------------------------------------
 local HELP = [==[
 .chapter list                  главы и их точки
+.chapter as horde|alliance|off тест за другую фракцию: свои NPC не нападают (go/test включают сами)
 .chapter edit <id>             выбрать главу для расстановки точек
 .chapter point <имя> [радиус]  точка на твоём месте (перезаписывает)
 .chapter delpoint <имя>        удалить точку
@@ -978,6 +1006,10 @@ local function OnCommand(_, p, command)
         editing[low] = d.id
         local pos = Ch.StartPos(d)
         if not pos then Msg(p, "У главы нет сцены " .. d.scene .. " и точки start") return false end
+        if Ch.TeamOf(p) ~= d.team then
+            Ch.SetTestTeam(p, d.team)
+            Msg(p, "Ты теперь на стороне " .. (d.team == "horde" and "Орды" or "Альянса") .. " (тест). Вернуть: .chapter as off")
+        end
         p:Teleport(d.map, pos.x, pos.y, pos.z, pos.o or 0)
         Msg(p, "Начало главы " .. (d.title or d.id))
     elseif sub == "test" then
@@ -988,6 +1020,10 @@ local function OnCommand(_, p, command)
         if not d then Msg(p, "Нет главы. .chapter list") return false end
         editing[low] = d.id
         if stage and not d.stages[stage] then Msg(p, "Нет этапа " .. stage) return false end
+        if Ch.TeamOf(p) ~= d.team then
+            Ch.SetTestTeam(p, d.team)
+            Msg(p, "Ты теперь на стороне " .. (d.team == "horde" and "Орды" or "Альянса") .. " (тест). Вернуть: .chapter as off")
+        end
         local function Go(pl)
             local r = Ch.RunOf(pl)
             if r then Ch.Stop(r, pl) end
@@ -1099,6 +1135,13 @@ local function OnCommand(_, p, command)
         end
         Ch.Start(p, d)
         Msg(p, "Глава " .. (d.title or d.id) .. " перезапущена с начала")
+    elseif sub == "as" then
+        local t = (words[3] or ""):lower()
+        local team = (t == "horde" or t == "орда") and "horde" or ((t == "alliance" or t == "альянс") and "alliance") or nil
+        if not team and t ~= "off" then Msg(p, "Пример: .chapter as horde | alliance | off") return false end
+        local set = Ch.SetTestTeam(p, team)
+        Msg(p, set and ("Тест за " .. (set == "horde" and "Орду" or "Альянс") .. ": свои NPC не нападают, враги главы — да. Вернуть: .chapter as off")
+            or "Ты снова за свою фракцию.")
     elseif sub == "status" then
         if not run then Msg(p, "Глава не идёт") return false end
         local g = 0; for _ in pairs(run.groups) do g = g + 1 end
