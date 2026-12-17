@@ -862,7 +862,16 @@ RegisterPlayerEvent(28, OnArrive)
 -- тест за другую фракцию: сторона заново после переноса на другую карту; при выходе — забыть
 RegisterPlayerEvent(28, function(_, player)
     local team = player and Ch.testTeam[player:GetGUIDLow()]
-    if team then player:SetFaction(TEAM_FACTION[team]) end
+    if not team then return end
+    -- вне карт глав (Шаттрат, столицы) тест выключается сам: иначе там «чужие» NPC красные
+    local onChapterMap = false
+    for _, d in pairs(Ch.defs) do if d.map == player:GetMapId() then onChapterMap = true end end
+    if onChapterMap then
+        player:SetFaction(TEAM_FACTION[team])
+    else
+        Ch.SetTestTeam(player, nil)
+        player:SendBroadcastMessage("|cff88ff88[Глава]|r Тест за другую фракцию выключен: ты вне глав, снова за свою.")
+    end
 end)
 RegisterPlayerEvent(4, function(_, player) if player then Ch.testTeam[player:GetGUIDLow()] = nil end end)
 RegisterPlayerEvent(8, OnDeath)
