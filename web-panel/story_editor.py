@@ -202,7 +202,7 @@ textarea.json{width:100%;min-height:320px;font:12px monospace;background:#101318
 <select id="pick"></select><button id="newbtn">+ Глава</button>
 <button id="addstage">+ Этап</button><button id="headbtn">Шапка главы</button>
 <button id="save" class="primary">Сохранить и reload ale</button>
-<span class="zoom" title="Масштаб схемы: Ctrl + колесо мыши, Ctrl+0 — по ширине"><button id="zout">−</button><span id="zval">100%</span><button id="zin">+</button><button id="zfit">По ширине</button><button id="z100">1:1</button></span>
+<span class="zoom" title="Масштаб: колесо мыши (к курсору), Ctrl+0 — по ширине. Shift+колесо — прокрутка, схему можно тащить мышью"><button id="zout">−</button><span id="zval">100%</span><button id="zin">+</button><button id="zfit">По ширине</button><button id="z100">1:1</button></span>
 <button id="sidebtn" title="Скрыть или показать правую панель">Панель ▸</button>
 <span id="status" class="muted"></span><span style="flex:1"></span><a href="/">← Сервер</a></header>
 <div id="wrap"><div id="board"><div id="sizer"><div id="canvas"><div id="lanes"></div><svg id="wires"></svg></div></div></div>
@@ -270,16 +270,23 @@ function layout(){
   document.documentElement.style.setProperty("--head",document.querySelector("header").offsetHeight+"px");
   wires();
 }
-function setZoom(z,keepFit){
-  const b=$("board"),old=zoom,cx=b.scrollLeft+b.clientWidth/2,cy=b.scrollTop+b.clientHeight/2;
+function setZoom(z,keepFit,px,py){
+  const b=$("board"),old=zoom;if(px===undefined){px=b.clientWidth/2;py=b.clientHeight/2;}
+  const cx=b.scrollLeft+px,cy=b.scrollTop+py;
   fit=!!keepFit;if(!fit)zoom=Math.min(2,Math.max(0.3,Math.round(z*100)/100));
   localStorage.setItem("storyFit",fit?"1":"0");localStorage.setItem("storyZoom",zoom);
   if(D)layout();
-  b.scrollLeft=cx*zoom/old-b.clientWidth/2;b.scrollTop=cy*zoom/old-b.clientHeight/2;
+  b.scrollLeft=cx*zoom/old-px;b.scrollTop=cy*zoom/old-py;
 }
 $("zin").onclick=()=>setZoom(zoom+0.1);$("zout").onclick=()=>setZoom(zoom-0.1);
 $("zfit").onclick=()=>setZoom(zoom,true);$("z100").onclick=()=>setZoom(1);
-$("board").addEventListener("wheel",e=>{if(!e.ctrlKey)return;e.preventDefault();setZoom(zoom*(e.deltaY<0?1.1:1/1.1));},{passive:false});
+// колесо мыши — масштаб к курсору; Shift+колесо — прокрутка; схему можно таскать мышью за пустое место
+$("board").addEventListener("wheel",e=>{if(e.shiftKey||!e.deltaY)return;e.preventDefault();const r=$("board").getBoundingClientRect();
+  setZoom(zoom*(e.deltaY<0?1.1:1/1.1),false,e.clientX-r.left,e.clientY-r.top);},{passive:false});
+{let drag=null;const b=$("board");
+ b.addEventListener("mousedown",e=>{if(e.button!==0||e.target.closest(".card,button,.lane h2"))return;drag={x:e.clientX,y:e.clientY,l:b.scrollLeft,t:b.scrollTop};b.style.cursor="grabbing";e.preventDefault();});
+ addEventListener("mousemove",e=>{if(drag){b.scrollLeft=drag.l-(e.clientX-drag.x);b.scrollTop=drag.t-(e.clientY-drag.y);}});
+ addEventListener("mouseup",()=>{if(drag){drag=null;b.style.cursor="";}});}
 document.addEventListener("keydown",e=>{if(!(e.ctrlKey||e.metaKey)||/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName))return;
   if(e.key==="="||e.key==="+"){e.preventDefault();setZoom(zoom+0.1);}else if(e.key==="-"){e.preventDefault();setZoom(zoom-0.1);}else if(e.key==="0"){e.preventDefault();setZoom(zoom,true);}});
 $("sidebtn").onclick=()=>{const w=$("wrap");w.classList.toggle("noside");const off=w.classList.contains("noside");
