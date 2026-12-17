@@ -842,6 +842,9 @@ function Ch.Enter(player)
     if not def then return false end
     local p = Ch.StartPos(def)
     if not p then return false end
+    -- пришёл через портал А'дала: глава запускается и у GM (иначе GM попадает в пустую землю)
+    Ch.entering = Ch.entering or {}
+    Ch.entering[player:GetGUIDLow()] = true
     player:Teleport(def.map, p.x, p.y, p.z, p.o or 0)
     return true
 end
@@ -852,9 +855,12 @@ end
 local function OnArrive(_, player)
     local def = Ch.DefFor(player, player:GetMapId())
     if not def or player:GetInstanceId() == 0 then return end
-    if player:GetGMRank() > 0 and not Ch.RunOf(player) then
-        -- GM приходит строить: глава сама не запускается
-        player:SendBroadcastMessage("|cff88ff88[Глава]|r " .. def.id .. ": .chapter check — чего не хватает, .chapter start — запустить")
+    local low = player:GetGUIDLow()
+    local viaPortal = Ch.entering and Ch.entering[low]
+    if Ch.entering then Ch.entering[low] = nil end
+    if player:GetGMRank() > 0 and not viaPortal and not Ch.RunOf(player) then
+        -- GM пришёл строить (.tele, .chapter go): глава сама не запускается
+        player:SendBroadcastMessage("|cff88ff88[Глава]|r " .. def.id .. ": .chapter start — запустить, .chapter leave — назад в Шаттрат")
         return
     end
     player:RegisterEvent(function(_, _, _, p)
@@ -924,6 +930,7 @@ RegisterPlayerEvent(35, OnRepop)
 local HELP = [==[
 .chapter list                  главы и их точки
 .chapter as horde|alliance|off тест за другую фракцию: свои NPC не нападают (go/test включают сами)
+.chapter leave                 назад в Шаттрат к А'далу (с любой карты)
 .chapter quest [глава]         задание главы в журнал без проверки расы (для теста за другую фракцию)
 .chapter edit <id>             выбрать главу для расстановки точек
 .chapter point <имя> [радиус]  точка на твоём месте (перезаписывает)
@@ -1140,6 +1147,11 @@ local function OnCommand(_, p, command)
             end
         end
         Msg(p, string.format("Маяк сохранён: модель %d, размер %.1f, аура %d.", cfg.display, cfg.scale, cfg.spell or 0))
+    elseif sub == "leave" then
+        -- назад в Шаттрат к А'далу с любой карты
+        local h = Chronicles.HubPoint and Chronicles.HubPoint()
+        if not h then Msg(p, "Не знаю, где Шаттрат (нет точки хаба)") return false end
+        p:Teleport(h.map, h.x, h.y, h.z, h.o or 0)
     elseif sub == "stop" then
         if run then Ch.Stop(run, p); Msg(p, "Глава остановлена") else Msg(p, "Глава здесь не идёт (ты в инстансе главы?)") end
     elseif sub == "allies" then
