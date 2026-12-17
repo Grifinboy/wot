@@ -680,7 +680,14 @@ function Ch.Start(player, def)
         r.anchorObj = a
         r.mapObj = a:GetMap()
         local ok, err = pcall(Run.Step, r)
-        if not ok then print("[Chronicles] глава " .. r.def.id .. ": " .. tostring(err)) end
+        if not ok then
+            -- ошибка шага: в консоль всегда, GM в игре — один раз на каждую новую ошибку (иначе глава «молча» стоит)
+            print("[Chronicles] глава " .. r.def.id .. ": " .. tostring(err))
+            if r.lastError ~= tostring(err) then
+                r.lastError = tostring(err)
+                r:Warn("|cffff4040ошибка шага главы:|r " .. tostring(err))
+            end
+        end
     end, C.TICK_MS, 0)
 
     -- Сцена главы: союзники, декорации
@@ -1096,6 +1103,27 @@ local function OnCommand(_, p, command)
         if not run then Msg(p, "Глава не идёт") return false end
         local g = 0; for _ in pairs(run.groups) do g = g + 1 end
         Msg(p, run.def.id .. ": этап " .. tostring(run.stage) .. ", волн в бою " .. g .. ", ожиданий " .. #run.waits .. ", таймеров " .. #run.timers)
+        -- подробно: чего ждёт глава и когда сработают таймеры
+        for _, w in ipairs(run.waits) do
+            local what = w.kind == "area" and ("игрока в точке (" .. string.format("%.0f, %.0f", w.p.x, w.p.y) .. ")")
+                or w.kind == "home" and ("пока " .. tostring(w.who) .. " дойдёт до места" ..
+                    (w.till and string.format(", не дольше %d с", math.max(0, math.ceil((w.till - run.tick) / TICKS_PER_SEC))) or ""))
+                or (w.kind == "hp" or w.kind == "hp_who") and ("здоровья " .. tostring(w.who or "") .. " ≤ " .. tostring(w.pct) .. "%")
+                or w.kind
+            Msg(p, "  ждёт: " .. what)
+        end
+        for _, t in ipairs(run.timers) do
+            Msg(p, string.format("  таймер через %d с", math.max(0, math.ceil((t.at - run.tick) / TICKS_PER_SEC))))
+        end
+        for name, gr in pairs(run.groups) do
+            local alive = 0
+            for _, gg in ipairs(gr.guids) do local u = run:C(gg); if u and u:IsAlive() then alive = alive + 1 end end
+            Msg(p, "  волна " .. name .. ": живых " .. alive .. " из " .. #gr.guids)
+        end
+        local np, gm = 0, 0
+        for _, pl in ipairs(run:Players(true)) do np = np + 1; if pl:IsGM() then gm = gm + 1 end end
+        Msg(p, "  игроков " .. np .. (gm > 0 and (", из них в режиме GM " .. gm .. " (враги их не трогают)") or ""))
+        if run.lastError then Msg(p, "  |cffff4040последняя ошибка:|r " .. run.lastError) end
     else
         for line in HELP:gmatch("[^\n]+") do Msg(p, line) end
     end
