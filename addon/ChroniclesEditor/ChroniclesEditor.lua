@@ -4,7 +4,7 @@
   служебным ответам сервера [SCN]... (они спрятаны из чата). Открыть / закрыть: /builder (или /sb)
 
   Окно:
-    слева  — разделы: Путь, Глава, Сцена, Телепорт, Сервис, Армори
+    слева  — разделы: Путь, Глава, Сцена, Телепорт, Сервис, Армори, Задания…, Создать NPC…
     сверху — где ты сейчас: глава и этап, открытая сцена, выбранный NPC; масштаб окна A− / A+; свернуть
     снизу  — запуск главы (всегда под рукой) и последний ответ сервера
 
@@ -468,6 +468,14 @@ end
 NavBtn("Армори", -10 - #NAV * 30 - 14, function()
     if SlashCmdList["CHRONICLESARMORY"] then SlashCmdList["CHRONICLESARMORY"]("") end
 end, "Армори (/arm)", "Справочник предметов, заклинаний, аур, NPC и объектов: примерить, выдать, дать NPC сцены.")
+NavBtn("Задания…", -10 - #NAV * 30 - 44, function()
+    if ChroniclesQuestWizard_Open then ChroniclesQuestWizard_Open()
+    else DEFAULT_CHAT_FRAME:AddMessage("|cff88ff88[Билдер]|r Мастер заданий ещё не установлен: обнови аддон.") end
+end, "Задания (/quest)", "Мастер заданий: кто даёт, что сделать, награда.")
+NavBtn("Создать NPC…", -10 - #NAV * 30 - 74, function()
+    if ChroniclesNpcWizard_Open then ChroniclesNpcWizard_Open()
+    else DEFAULT_CHAT_FRAME:AddMessage("|cff88ff88[Билдер]|r Мастер NPC ещё не установлен: обнови аддон.") end
+end, "Мастер NPC (/npc)", "Новый NPC по шагам: фракция, раса, пол, внешность, одежда.")
 
 local NO_SERVER = "|cffff6060Сервер не ответил. На сервере: cd ~/wot && git pull, затем reload ale.|r"
 
